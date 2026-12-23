@@ -8,6 +8,7 @@ green without the optional extra.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +17,22 @@ import numpy as np
 from geomemory.core.models import IndexRecord, SearchHit, SearchRequest
 from geomemory.embeddings.normalization import l2_normalize
 
+_SAFE_SPACE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+
+
+def _validate_space_id(space_id: str) -> str:
+    if not _SAFE_SPACE_ID_RE.fullmatch(space_id) or ".." in space_id:
+        raise ValueError(f"invalid space_id: {space_id!r}")
+    return space_id
+
 
 def _table_path(base: str | Path, space_id: str) -> Path:
+    _validate_space_id(space_id)
     return Path(base) / "lancedb" / f"{space_id}.lance"
 
 
 def _safe_space(space_id: str | None, fallback: str = "text.hash.v1") -> str:
-    return space_id or fallback
+    return _validate_space_id(space_id or fallback)
 
 
 class LanceBackend:

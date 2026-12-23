@@ -136,24 +136,27 @@ class SearchMixin(AssetsMixin):
 
         sparse_hits: list[SearchHit] = []
         dense_hits: list[SearchHit] = []
-        if effective_modalities in ("text", "both"):
-            sparse_hits = self._fts_search(query, top_k=top_k, collections=collections)
-            if mode in ("dense", "hybrid") or effective_modalities == "both" or not sparse_hits:
-                dense_hits = self._dense_search(query, top_k=top_k, collections=collections)
-            for hit in [*sparse_hits, *dense_hits]:
-                hit.metadata.setdefault("modality", "text")
-
         image_hits: list[SearchHit] = []
-        if effective_modalities in ("image", "both"):
-            image_hits = self._image_search(
-                query,
-                top_k=top_k,
-                collections=collections,
-                spatial=spatial,
-                temporal=temporal,
-                sensor=sensor,
-                modality_weight=modality_weight,
-            )
+        if collections is not None and len(collections) == 0:
+            pass
+        else:
+            if effective_modalities in ("text", "both"):
+                sparse_hits = self._fts_search(query, top_k=top_k, collections=collections)
+                if mode in ("dense", "hybrid") or effective_modalities == "both" or not sparse_hits:
+                    dense_hits = self._dense_search(query, top_k=top_k, collections=collections)
+                for hit in [*sparse_hits, *dense_hits]:
+                    hit.metadata.setdefault("modality", "text")
+
+            if effective_modalities in ("image", "both"):
+                image_hits = self._image_search(
+                    query,
+                    top_k=top_k,
+                    collections=collections,
+                    spatial=spatial,
+                    temporal=temporal,
+                    sensor=sensor,
+                    modality_weight=modality_weight,
+                )
 
         if effective_modalities == "image":
             fused = image_hits[:top_n]
@@ -171,7 +174,7 @@ class SearchMixin(AssetsMixin):
             fused = rrf_fuse([sparse_hits, dense_hits], top_n=top_n)
 
         # Candidate memory is a text tier and must not enter image-only retrieval.
-        if effective_modalities != "image":
+        if effective_modalities != "image" and not (collections is not None and len(collections) == 0):
             candidate_hits = self._candidate_search(query, top_k=top_k)
             if candidate_hits:
                 for hit in candidate_hits:

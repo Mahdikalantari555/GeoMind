@@ -114,7 +114,7 @@ class OlmoEarthVisionEmbedder:
                 enc["use_linear_patch_embed"] = False
             model_config = Config.from_dict(config_dict["model"])
             model = model_config.build()
-            state_dict = torch.load(str(weights_path), map_location="cpu")
+            state_dict = torch.load(str(weights_path), map_location="cpu", weights_only=True)
             model.load_state_dict(state_dict)
         except (RuntimeError, ValueError, OSError) as exc:
             raise ModelNotLoadedError(

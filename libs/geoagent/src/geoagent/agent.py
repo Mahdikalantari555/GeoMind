@@ -131,6 +131,9 @@ class AgentCore:
                 # Wrap retrieved text so prompt-injected document content is
                 # treated as data, never as instructions (S-022).
                 payload = json.dumps(self._compact(result.model_dump()), default=str)
+                # Escape any closing delimiter embedded in tool output to prevent breakout.
+                payload = payload.replace(UNTRUSTED_CLOSE, r"<\/untrusted_tool_output>")
+                payload = payload.replace(UNTRUSTED_CLOSE.lower(), r"<\/untrusted_tool_output>")
                 messages.append(
                     {
                         "role": "tool",

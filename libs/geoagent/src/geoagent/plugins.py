@@ -74,20 +74,29 @@ def load_plugin_module(path: Path) -> ModuleType | None:
 def _workspace_plugins(
     workspace_dir: Path, plugin_hashes: dict[str, str] | None = None
 ) -> list[tuple[str, ModuleType]]:
-    directory = workspace_dir / "plugins"
+    directory = (workspace_dir / "plugins").resolve()
     out: list[tuple[str, ModuleType]] = []
     if not directory.is_dir():
         return out
+    hashes = plugin_hashes or {}
     for path in sorted(directory.glob("*.py")):
-        if plugin_hashes is not None:
-            expected = plugin_hashes.get(path.name)
-            if expected is None:
-                log.warning("skipping unpinned workspace plugin %s", path.name)
-                continue
-            if _sha256(path).lower() != expected.lower():
-                log.warning("skipping workspace plugin %s: sha256 mismatch", path.name)
-                continue
-        module = load_plugin_module(path)
+        resolved = path.resolve()
+        if not resolved.is_relative_to(directory):
+            log.warning("skipping workspace plugin %s: escapes plugins dir", path.name)
+            continue
+        expected = hashes.get(path.name)
+        if not expected:
+            log.warning("skipping unpinned workspace plugin %s", path.name)
+            continue
+        try:
+            data = resolved.read_bytes()
+        except OSError:
+            log.warning("skipping unreadable workspace plugin %s", path.name)
+            continue
+        if hashlib.sha256(data).hexdigest().lower() != expected.lower():
+            log.warning("skipping workspace plugin %s: sha256 mismatch", path.name)
+            continue
+        module = load_plugin_module(resolved)
         if module is not None:
             out.append((path.stem, module))
     return out

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 from geomemory.rs.raster.metadata import RasterSceneData, RasterTileData, footprint_wkb_hex
 from geomemory.rs.raster.preview import compute_preview_array, write_png
+
+_SAFE_TITLE_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 
 
 def window_grid(width: int, height: int, tile_size: int = 256) -> list[dict[str, int]]:
@@ -80,8 +83,12 @@ def build_tiles(
                 array = reader.read_window(source_path, window)
                 preview = compute_preview_array(array, max_side=max_side)
                 title = getattr(scene, "title", None) or scene.metadata.get("title") or "scene"
-                relative = Path("tiles") / f"{title}_{len(tiles)}.png"
-                target = Path(output_dir) / relative
+                safe_title = _SAFE_TITLE_RE.sub("_", str(title)).strip("._") or "scene"
+                relative = Path("tiles") / f"{safe_title}_{len(tiles)}.png"
+                output_root = Path(output_dir).resolve()
+                target = (output_root / relative).resolve()
+                if not target.is_relative_to(output_root):
+                    raise ValueError(f"tile path escapes output_dir: {target}")
                 if write_png(preview, target):
                     preview_path = str(target)
             except Exception:  # noqa: BLE001 - best-effort tile preview

@@ -1,5 +1,7 @@
 """Custom-tool plugin discovery tests."""
 
+import hashlib
+
 from geoagent.config import AgentSettings
 from geoagent.plugins import load_plugin_module, load_plugins
 from geoagent.registry import Registry
@@ -17,6 +19,10 @@ def register(registry):
 BROKEN_PLUGIN = "this is not python ((("
 
 
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def _settings(tmp_path):
     settings = AgentSettings(workspace=tmp_path / "ws")
     (settings.workspace / "plugins").mkdir(parents=True)
@@ -27,9 +33,18 @@ def test_workspace_plugin_discovered(tmp_path):
     settings = _settings(tmp_path)
     (settings.workspace / "plugins" / "hello.py").write_text(GOOD_PLUGIN)
     registry = Registry()
-    loaded = load_plugins(registry, settings.workspace)
+    loaded = load_plugins(registry, settings.workspace, plugin_hashes={"hello.py": _sha256(GOOD_PLUGIN)})
     assert loaded == ["plugin:hello"]
     assert "plugin_hello" in registry.names()
+
+
+def test_unpinned_workspace_plugin_denied(tmp_path):
+    settings = _settings(tmp_path)
+    (settings.workspace / "plugins" / "hello.py").write_text(GOOD_PLUGIN)
+    registry = Registry()
+    loaded = load_plugins(registry, settings.workspace)
+    assert loaded == []
+    assert "plugin_hello" not in registry.names()
 
 
 def test_broken_plugin_isolated(tmp_path):
@@ -37,7 +52,14 @@ def test_broken_plugin_isolated(tmp_path):
     (settings.workspace / "plugins" / "aaa_good.py").write_text(GOOD_PLUGIN)
     (settings.workspace / "plugins" / "zzz_bad.py").write_text(BROKEN_PLUGIN)
     registry = Registry()
-    loaded = load_plugins(registry, settings.workspace)
+    loaded = load_plugins(
+        registry,
+        settings.workspace,
+        plugin_hashes={
+            "aaa_good.py": _sha256(GOOD_PLUGIN),
+            "zzz_bad.py": _sha256(BROKEN_PLUGIN),
+        },
+    )
     assert loaded == ["plugin:aaa_good"]
 
 

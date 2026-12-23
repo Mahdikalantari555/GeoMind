@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import warnings
@@ -38,6 +39,13 @@ logger = logging.getLogger(__name__)
 
 
 _NON_TEXT_SPACE_PREFIXES = ("image.", "vision.", "image_", "multimodal.")
+_SAFE_SPACE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+
+
+def _validate_space_id(space_id: str) -> str:
+    if not _SAFE_SPACE_ID_RE.fullmatch(space_id) or ".." in space_id:
+        raise ValueError(f"invalid space_id: {space_id!r}")
+    return space_id
 
 
 def _is_non_text_space(space_id: str) -> bool:
@@ -76,6 +84,7 @@ class IndexService:
         Segments already embedded in the space are skipped unless ``force`` is
         set. Returns a summary dict with counts.
         """
+        _validate_space_id(space_id)
         if _is_non_text_space(space_id):
             # Modality isolation: this service embeds text segments only.
             # Writing an image space here would make later text queries able
@@ -85,11 +94,16 @@ class IndexService:
             )
         embedder = self._embedder(model_path)
         repo = EmbeddingRepository(self.conn)
-        backend_dir = self.index_dir / space_id
+        index_root = self.index_dir.resolve()
+        backend_dir = (index_root / space_id).resolve()
+        if not backend_dir.is_relative_to(index_root):
+            raise ValueError(f"index path escapes index_dir for space '{space_id}'")
 
         if force:
             repo.delete_by_space(space_id)
             if backend_dir.exists():
+                if not backend_dir.resolve().is_relative_to(index_root):
+                    raise ValueError(f"refusing to delete path outside index_dir: {backend_dir}")
                 shutil.rmtree(backend_dir)
             # For sqlite-vec, also rebuild the virtual table
             try:
@@ -209,6 +223,7 @@ class IndexService:
         Returns an empty list when no index exists for the space.
         Dispatches via StorageBackend factory.
         """
+        _validate_space_id(space_id)
         if _is_non_text_space(space_id):
             raise ValueError(f"refusing to run a text query against non-text space '{space_id}'")
         settings = self._settings

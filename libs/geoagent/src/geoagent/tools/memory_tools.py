@@ -170,9 +170,11 @@ def register(registry: Registry) -> None:
             else:
                 collections = list(scope)
         collection_ids = None
-        if collections:
+        if collections is not None:
             known = {c.name: c.id for c in memory.list_collections()}
             collection_ids = [known[name] for name in collections if name in known]
+            if not collection_ids:
+                return ToolResult(status="ok", value={"hits": [], "total_hits": 0})
         spatial = SpatialFilter(bbox=tuple(args["bbox"])) if args.get("bbox") else None
         temporal = (
             TemporalFilter.model_validate({"from": args["date_range"][0], "to": args["date_range"][1]})

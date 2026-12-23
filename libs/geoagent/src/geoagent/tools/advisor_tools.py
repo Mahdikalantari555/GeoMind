@@ -247,7 +247,8 @@ def register(registry: Registry) -> None:
         primary = indices[0]
         band_map = args.get("band_map")
         class_rules = args.get("class_rules") or DEFAULT_CLASS_RULES
-        slug = (farm_id or f"bbox{len(selected)}").replace("/", "_")
+        raw_slug = farm_id or f"bbox{len(selected)}"
+        slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(raw_slug)).strip("._") or "farm"
 
         # Threshold evidence from the knowledge base.
         src_res = _call(

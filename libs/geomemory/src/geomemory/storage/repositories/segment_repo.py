@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 from geomemory.core.models import Segment
 from geomemory.storage.repositories.base import BaseRepository
+
+_FTS_TOKEN_RE = re.compile(r"\w+")
 
 
 class SegmentRepository(BaseRepository[Segment]):
@@ -32,10 +36,17 @@ class SegmentRepository(BaseRepository[Segment]):
 
     def fts_search(self, query: str, *, top_k: int = 20) -> list[Segment]:
         """Full-text search over segment text using FTS5."""
-        fts_query = " OR ".join(query.split()) or query
+        tokens = _FTS_TOKEN_RE.findall(query or "")
+        if not tokens:
+            return []
+        fts_query = " OR ".join(f'"{t}"' for t in tokens)
         rows = self.conn.execute(
-            "SELECT s.* FROM segments_fts JOIN segment s ON s.rowid = segments_fts.rowid "
-            "WHERE segments_fts MATCH ? ORDER BY bm25(segments_fts) LIMIT ?",
+            "SELECT s.* FROM segments_fts "
+            "JOIN segment s ON s.rowid = segments_fts.rowid "
+            "JOIN asset_revision ar ON ar.id = s.revision_id "
+            "JOIN asset a ON a.id = ar.asset_id "
+            "WHERE segments_fts MATCH ? AND a.deleted_at IS NULL "
+            "ORDER BY bm25(segments_fts) LIMIT ?",
             (fts_query, top_k),
         ).fetchall()
         return [self._load(r) for r in rows]

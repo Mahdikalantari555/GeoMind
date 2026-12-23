@@ -255,26 +255,31 @@ def _path_args(args: dict[str, Any]) -> list[str]:
 
 
 def _check_sandbox(path_keys: list[str], args: dict[str, Any], roots: list[Path], workspace: Path) -> str | None:
+    resolved_roots = [r.resolve() for r in roots]
     for key in path_keys:
-        raw = args[key]
-        if raw.startswith("~"):
-            return f"path '{raw}' is outside sandbox roots (home expansion is not allowed)"
-        # Glob patterns are checked on their static prefix: `../../**/*.tif`
-        # must not resolve outside even though the wildcard itself cannot.
-        static = raw.split("*", 1)[0].split("?", 1)[0].split("[", 1)[0]
-        probe = Path(static or ".")
-        if ".." in probe.parts:
-            return f"path '{raw}' escapes sandbox roots ({', '.join(str(r) for r in roots)})"
-        p = Path(raw)
-        try:
-            resolved = (p if p.is_absolute() else workspace / p).resolve()
-        except (OSError, RuntimeError):
-            return f"path '{raw}' cannot be resolved"
-        if not any(resolved.is_relative_to(root) for root in roots):
-            return (
-                f"path '{raw}' is outside sandbox roots "
-                f"({', '.join(str(r) for r in roots)})"
-            )
+        raw_val = args[key]
+        items = raw_val if isinstance(raw_val, list) else [raw_val]
+        for raw in items:
+            if not isinstance(raw, str) or not raw:
+                continue
+            if raw.startswith("~"):
+                return f"path '{raw}' is outside sandbox roots (home expansion is not allowed)"
+            # Glob patterns are checked on their static prefix: `../../**/*.tif`
+            # must not resolve outside even though the wildcard itself cannot.
+            static = raw.split("*", 1)[0].split("?", 1)[0].split("[", 1)[0]
+            probe = Path(static or ".")
+            if ".." in probe.parts:
+                return f"path '{raw}' escapes sandbox roots ({', '.join(str(r) for r in resolved_roots)})"
+            p = Path(raw)
+            try:
+                resolved = (p if p.is_absolute() else workspace / p).resolve()
+            except (OSError, RuntimeError):
+                return f"path '{raw}' cannot be resolved"
+            if not any(resolved.is_relative_to(root) for root in resolved_roots):
+                return (
+                    f"path '{raw}' is outside sandbox roots "
+                    f"({', '.join(str(r) for r in resolved_roots)})"
+                )
     return None
 
 
@@ -291,8 +296,15 @@ def validate_path_args(
     Returns an error string when a declared path escapes the sandbox. Kept
     here so registry tool calls and CLI tools share one containment policy.
     """
+    for key in output_params:
+        val = args.get(key)
+        if isinstance(val, str) and val and Path(val).is_absolute():
+            return f"output path '{val}' must be relative to the workspace"
     declared = set(path_params) | set(output_params)
-    path_keys = [k for k in declared if k in args and isinstance(args[k], str) and args[k]]
+    path_keys = [
+        k for k in declared
+        if k in args and ((isinstance(args[k], str) and args[k]) or isinstance(args[k], list))
+    ]
     return _check_sandbox(path_keys, args, list(roots), workspace)
 
 
