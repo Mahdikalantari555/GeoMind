@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,7 @@ class UserSettings:
     preferred_classifier: str = "sgd"
     auto_train_on_feedback: bool = True
     updated_at: str = field(
-        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+        default_factory=lambda: datetime.now(UTC).isoformat()
     )
 
 
@@ -84,7 +84,7 @@ class UserSettingsStore:
                 elif k == "preferred_classifier":
                     v = str(v)
                 setattr(current, k, v)
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         current.updated_at = now
 
         with connect_db(self.db_path) as conn:

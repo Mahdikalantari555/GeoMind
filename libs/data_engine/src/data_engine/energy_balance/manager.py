@@ -245,7 +245,7 @@ class EnergyBalanceManager:
             - 'ndvi': Normalized Difference Vegetation Index
 
         Optional cube arrays:
-            - 'surface_pressure': Atmospheric pressure (Pa)
+            - 'surface_pressure': Atmospheric pressure (hPa from Open-Meteo, converted to Pa)
             - 'lai': Leaf Area Index
             - 'albedo': Surface albedo
 
@@ -253,18 +253,28 @@ class EnergyBalanceManager:
             Dictionary with energy balance arrays. Also adds arrays to cube.
         """
         # Get required arrays from cube
-        try:
-            rn = cube.get('R_n')
-            ts_kelvin = cube.get('lwir11')
-            ta_kelvin = cube.get('temperature_2m')
-            u = cube.get('wind_speed_10m')
-            z0m = cube.get('z0m')
-            ndvi = cube.get('ndvi')
-        except KeyError as e:
-            raise ValueError(f"Missing required data in cube: {e}") from e
+        required = {
+            'R_n': cube.get('R_n'),
+            'lwir11': cube.get('lwir11'),
+            'temperature_2m': cube.get('temperature_2m'),
+            'wind_speed_10m': cube.get('wind_speed_10m'),
+            'z0m': cube.get('z0m'),
+            'ndvi': cube.get('ndvi'),
+        }
+        missing = [k for k, v in required.items() if v is None]
+        if missing:
+            raise ValueError(f"Missing required data in cube: {', '.join(missing)}")
 
-        # Get optional arrays
-        pressure_pa = cube.get('surface_pressure') if 'surface_pressure' in cube.bands() else None
+        rn = required['R_n']
+        ts_kelvin = required['lwir11']
+        ta_kelvin = required['temperature_2m']
+        u = required['wind_speed_10m']
+        z0m = required['z0m']
+        ndvi = required['ndvi']
+
+        # Get optional arrays (Open-Meteo surface_pressure is in hPa -> convert to Pa)
+        raw_pressure = cube.get('surface_pressure') if 'surface_pressure' in cube.bands() else None
+        pressure_pa = raw_pressure * 100.0 if raw_pressure is not None else None
         lai = cube.get('lai') if 'lai' in cube.bands() else None
         albedo = cube.get('albedo') if 'albedo' in cube.bands() else None
 

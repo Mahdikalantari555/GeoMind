@@ -1,6 +1,6 @@
 import io
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +62,7 @@ class EmbeddingCache:
         buf = io.BytesIO()
         joblib.dump(vec_f32, buf)
         blob = buf.getvalue()
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         with connect_db(self.db_path) as conn:
             conn.execute(
                 """

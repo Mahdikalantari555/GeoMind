@@ -34,6 +34,7 @@ class CloudMasker:
 
     # QA pixel bit flags for Landsat 8/9 Collection 2
     # See: https://www.usgs.gov/landsat-missions/landsat-collection-2-level-2-quality-assessment-band
+    QA_FILL_BIT = 0
     QA_CIRRUS_BIT = 2
     QA_DILATED_CLOUD_BIT = 1
     QA_CLOUD_BIT = 3
@@ -75,15 +76,23 @@ class CloudMasker:
         """Return a boolean ``True = clear/valid`` mask from a QA pixel band.
 
         Single source of truth for the four surface modules and the fetch
-        coverage check. Uses the canonical Landsat C2 L2 bits: dilated cloud
-        (1), cloud (3) and cloud shadow (4).
+        coverage check. Uses the canonical Landsat C2 L2 bits: fill (0),
+        dilated cloud (1), cirrus (2), cloud (3) and cloud shadow (4).
+        Float NaN/inf pixels are treated as invalid.
         """
         qa = np.asarray(qa_values)
-        if qa.dtype.kind not in ('u', 'i'):
+        invalid_float = np.zeros(qa.shape, dtype=bool)
+        if qa.dtype.kind == 'f':
+            invalid_float = ~np.isfinite(qa)
+            qa = np.where(invalid_float, 0, qa).astype(np.uint32)
+        elif qa.dtype.kind not in ('u', 'i'):
             qa = qa.astype(np.uint32)
         return np.asarray(
             ~(
-                ((qa >> CloudMasker.QA_DILATED_CLOUD_BIT) & 1).astype(bool)
+                invalid_float
+                | ((qa >> CloudMasker.QA_FILL_BIT) & 1).astype(bool)
+                | ((qa >> CloudMasker.QA_DILATED_CLOUD_BIT) & 1).astype(bool)
+                | ((qa >> CloudMasker.QA_CIRRUS_BIT) & 1).astype(bool)
                 | ((qa >> CloudMasker.QA_CLOUD_BIT) & 1).astype(bool)
                 | ((qa >> CloudMasker.QA_CLOUD_SHADOW_BIT) & 1).astype(bool)
             )
@@ -363,8 +372,8 @@ class CloudMasker:
         # Remove areas that are already identified as cloud
         shadow_mask = shadow_mask & cloud_mask.values
 
-        # Dilate slightly
-        shadow_mask = self._dilate_mask(shadow_mask, 1)
+        # Dilate slightly (shadow_mask is True=shadow; _dilate_mask expects True=clear)
+        shadow_mask = ~self._dilate_mask(~shadow_mask, 1)
 
         # Create DataArray
         if isinstance(cloud_mask, xr.DataArray):

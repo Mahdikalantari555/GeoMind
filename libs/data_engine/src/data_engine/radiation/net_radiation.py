@@ -18,8 +18,8 @@ class NetRadiation:
     ground heat flux (G).
 
     Energy balance equation:
-        R_n = R_ns - R_nl
-        R_n = (1 - α) * Rs↓ - (ε * σ * Ts⁴ - ε_clear * σ * Ta⁴)
+        R_n = R_ns + R_nl
+        R_n = (1 - α) * Rs↓ + (ε_clear * σ * Ta⁴ - ε * σ * Ts⁴)
 
     Where:
         R_ns = Net shortwave radiation = (1 - α) * Rs↓
@@ -100,7 +100,7 @@ class NetRadiation:
         """
         Compute net radiation from basic components.
 
-        Computes R_n = R_ns - R_nl or equivalently:
+        Computes R_n = R_ns + R_nl or equivalently:
             R_n = (1 - α) * Rs↓ - ε * σ * Ts⁴ + ε_clear * σ * Ta⁴
 
         Args:
@@ -129,13 +129,13 @@ class NetRadiation:
         R_nl = R_l_down - R_l_up
 
         # Compute net radiation
-        R_n = R_ns - R_nl
+        R_n = R_ns + R_nl
 
         R_n.name = "R_n"
         R_n.attrs = {
             'long_name': 'Net Radiation',
             'units': 'W/m²',
-            'method': 'R_ns - R_nl',
+            'method': 'R_ns + R_nl',
             'clip_negative': self.clip_negative
         }
 
@@ -149,7 +149,7 @@ class NetRadiation:
         """
         Compute net radiation from net shortwave and net longwave.
 
-        R_n = R_ns - R_nl
+        R_n = R_ns + R_nl
 
         Args:
             R_ns: Net shortwave radiation (W/m²)
@@ -158,13 +158,13 @@ class NetRadiation:
         Returns:
             Net radiation (W/m²)
         """
-        R_n = R_ns - R_nl
+        R_n = R_ns + R_nl
 
         R_n.name = "R_n"
         R_n.attrs = {
             'long_name': 'Net Radiation',
             'units': 'W/m²',
-            'method': 'R_ns - R_nl'
+            'method': 'R_ns + R_nl'
         }
 
         return R_n

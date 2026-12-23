@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +53,7 @@ def export_edge_model(
         n_features = int(weights.shape[1]) if weights.ndim > 1 else int(weights.shape[0])
 
     n_samples = int(getattr(classifier, "n_samples_", 0))
-    exported_at = datetime.now(timezone.utc).isoformat()
+    exported_at = datetime.now(UTC).isoformat()
 
     weights_b64 = base64.b64encode(weights.tobytes()).decode("ascii")
     intercept_b64 = base64.b64encode(intercept.tobytes()).decode("ascii")

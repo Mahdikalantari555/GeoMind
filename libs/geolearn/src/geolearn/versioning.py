@@ -9,7 +9,7 @@ import re
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from geolearn.classifier import OnlineClassifier
@@ -176,26 +176,42 @@ class ModelVersionManager:
             )
             conn.commit()
 
+    _KEY_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+    @staticmethod
+    def _validate_key_segment(segment: str) -> str:
+        if not ModelVersionManager._KEY_SEGMENT_RE.match(segment):
+            raise ValueError(f"Invalid model key segment: {segment!r}")
+        return segment
+
     @staticmethod
     def _normalize_key(key: tuple[str, ...] | Sequence[str] | str) -> tuple[str, ...]:
         if isinstance(key, (tuple, list)):
             if len(key) >= 3:
-                return (str(key[0]), str(key[1]), str(key[2]))
-            return (str(key[0]), str(key[1]))
+                parts = (str(key[0]), str(key[1]), str(key[2]))
+            else:
+                parts = (str(key[0]), str(key[1]))
+            return tuple(ModelVersionManager._validate_key_segment(p) for p in parts)
         if isinstance(key, str):
             if "." in key:
-                parts = key.split(".")
-                if len(parts) >= 3:
-                    return (parts[0], parts[1], parts[2])
-                elif len(parts) == 2:
-                    return (parts[0], parts[1])
-            if "__" in key:
-                parts = key.split("__")
-                if len(parts) >= 3:
-                    return (parts[0], parts[1], parts[2])
-                elif len(parts) == 2:
-                    return (parts[0], parts[1])
-            return (key, "global")
+                raw_parts = key.split(".")
+                if len(raw_parts) >= 3:
+                    parts = (raw_parts[0], raw_parts[1], raw_parts[2])
+                elif len(raw_parts) == 2:
+                    parts = (raw_parts[0], raw_parts[1])
+                else:
+                    parts = (key, "global")
+            elif "__" in key:
+                raw_parts = key.split("__")
+                if len(raw_parts) >= 3:
+                    parts = (raw_parts[0], raw_parts[1], raw_parts[2])
+                elif len(raw_parts) == 2:
+                    parts = (raw_parts[0], raw_parts[1])
+                else:
+                    parts = (key, "global")
+            else:
+                parts = (key, "global")
+            return tuple(ModelVersionManager._validate_key_segment(p) for p in parts)
         raise TypeError(f"Unsupported key format: {type(key)}")
 
     def _scoped_versions(
@@ -207,9 +223,14 @@ class ModelVersionManager:
         return [v for v in self.list_versions(norm_key) if v.version <= max_version]
 
     def _key_dir(self, key: tuple[str, ...]) -> Path:
-        if len(key) >= 3:
-            return self.models_dir / f"{key[0]}__{key[1]}__{key[2]}"
-        return self.models_dir / f"{key[0]}__{key[1]}"
+        validated = tuple(self._validate_key_segment(p) for p in key)
+        if len(validated) >= 3:
+            target = self.models_dir / f"{validated[0]}__{validated[1]}__{validated[2]}"
+        else:
+            target = self.models_dir / f"{validated[0]}__{validated[1]}"
+        if not target.resolve().is_relative_to(self.models_dir.resolve()):
+            raise ValueError(f"Model key directory escapes models_dir: {key!r}")
+        return target
 
     def save_version(
         self,
@@ -231,7 +252,7 @@ class ModelVersionManager:
         max_v = max([v.version for v in existing_versions], default=0)
         next_v = max_v + 1
 
-        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         # Windows forbids ':' in filenames — sanitize for the on-disk
         # artifact only; the DB keeps the canonical ISO timestamp.
         file_stamp = timestamp.replace(":", "-")
@@ -394,7 +415,7 @@ class ModelVersionManager:
                 return False
             target_path = matches[0]
             sha256 = hashlib.sha256(target_path.read_bytes()).hexdigest()
-            target_timestamp = datetime.now(timezone.utc).isoformat()
+            target_timestamp = datetime.now(UTC).isoformat()
             target_n_samples = 0
         else:
             target_path = Path(row[4])
@@ -427,7 +448,7 @@ class ModelVersionManager:
 
         shutil.copy2(target_path, active_pkl)
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         reason_text = reason or f"Rollback to version {version}"
 
         with connect_db(self.db_path) as conn:
@@ -518,7 +539,7 @@ class ModelVersionManager:
                             break
                     active_pkl.unlink(missing_ok=True)
 
-                now = datetime.now(timezone.utc).isoformat()
+                now = datetime.now(UTC).isoformat()
                 reason_text = reason or f"Revoked feedback {revoked_feedback_id}: deactivated version 1"
 
                 with connect_db(self.db_path) as conn:

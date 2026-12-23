@@ -49,6 +49,14 @@ class Resampler:
         self.target_resolution = target_resolution
         self.target_crs = target_crs
 
+    @staticmethod
+    def _is_categorical_band(band_name: str | None) -> bool:
+        """Return True if a band name represents categorical QA/SCL/mask data."""
+        if not band_name:
+            return False
+        name = band_name.lower()
+        return name in {'qa', 'qa_pixel', 'scl', 'mask', 'cloud_mask'} or name.startswith('qa_')
+
     def to_resolution(
         self,
         data: xr.DataArray | DataCube,
@@ -78,8 +86,9 @@ class Resampler:
 
             for band_name, band_data in data.data.items():
                 if isinstance(band_data, xr.DataArray):
+                    band_interp = 'nearest' if self._is_categorical_band(band_name) else interpolation
                     resampled_band = self._resample_dataarray(
-                        band_data, target_resolution, interpolation
+                        band_data, target_resolution, band_interp
                     )
                     resampled_cube.add(band_name, resampled_band)
                 else:
@@ -146,7 +155,7 @@ class Resampler:
                 transform[0] / scale_factor,  # Width of pixel
                 transform[1],
                 transform[2],
-                transform[4],
+                transform[3],
                 transform[4] / scale_factor,  # Height of pixel (negative)
                 transform[5],
             )
@@ -208,8 +217,9 @@ class Resampler:
 
             for band_name, band_data in data.data.items():
                 if isinstance(band_data, xr.DataArray):
+                    band_interp = 'nearest' if self._is_categorical_band(band_name) else interpolation
                     reprojected_band = self._reproject_dataarray(
-                        band_data, target_crs_obj, interpolation
+                        band_data, target_crs_obj, band_interp
                     )
                     reprojected_cube.add(band_name, reprojected_band)
                 else:
@@ -338,8 +348,10 @@ class Resampler:
 
             for band_name, band_data in data2.data.items():
                 if isinstance(band_data, xr.DataArray):
+                    band_interp = 'nearest' if self._is_categorical_band(band_name) else 'bilinear'
                     aligned_band = self._align_to_grid(
-                        band_data, ref_transform, ref_crs, ref_height, ref_width
+                        band_data, ref_transform, ref_crs, ref_height, ref_width,
+                        interpolation=band_interp,
                     )
                     aligned_cube.add(band_name, aligned_band)
                 else:
@@ -368,6 +380,7 @@ class Resampler:
         ref_crs: str,
         ref_height: int,
         ref_width: int,
+        interpolation: str = 'bilinear',
     ) -> xr.DataArray:
         """
         Align data to a reference grid.
@@ -378,6 +391,7 @@ class Resampler:
             ref_crs: Reference CRS
             ref_height: Reference height
             ref_width: Reference width
+            interpolation: Interpolation method ('bilinear', 'nearest', ...)
 
         Returns:
             Aligned DataArray
@@ -387,7 +401,9 @@ class Resampler:
 
         if source_crs == target_crs:
             # Same CRS, just need to match grid
-            return self._resample_to_match(data, ref_transform, ref_height, ref_width)
+            return self._resample_to_match(
+                data, ref_transform, ref_height, ref_width, interpolation=interpolation
+            )
 
         # Reproject and match grid
         with rasterio.io.MemoryFile():
@@ -402,7 +418,7 @@ class Resampler:
                 dst_crs=target_crs,
                 dst_height=ref_height,
                 dst_width=ref_width,
-                resampling=self._get_resampling_method('bilinear'),
+                resampling=self._get_resampling_method(interpolation),
             )
 
             # Create coordinates
@@ -430,6 +446,7 @@ class Resampler:
         ref_transform,
         ref_height: int,
         ref_width: int,
+        interpolation: str = 'bilinear',
     ) -> xr.DataArray:
         """
         Resample data to match reference grid dimensions.
@@ -439,6 +456,7 @@ class Resampler:
             ref_transform: Reference transform
             ref_height: Reference height
             ref_width: Reference width
+            interpolation: Interpolation method ('bilinear', 'nearest', 'cubic')
 
         Returns:
             Resampled DataArray
@@ -451,8 +469,9 @@ class Resampler:
         try:
             from scipy.ndimage import zoom
 
+            order = 0 if interpolation == 'nearest' else (3 if interpolation == 'cubic' else 1)
             scale_factor = (scale_y, scale_x)
-            resampled_data = zoom(data.values, scale_factor, order=1)
+            resampled_data = zoom(data.values, scale_factor, order=order)
 
             # Crop or pad if needed
             if resampled_data.shape[0] != ref_height or resampled_data.shape[1] != ref_width:
