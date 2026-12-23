@@ -106,13 +106,13 @@ export function AgentRail() {
       // geoagent uses [S#]; rewrite to [n] for the chip renderer, then strip
       // anything still unresolved. The server already removed invalid keys.
       const { text: cleaned, invalid } = stripInvalidCitations(normalizeCitationMarkers(acc), null);
-      update(agentId, {
-        text: cleaned,
+      update(agentId, (m) => ({
+        text: cleaned || m.text,
         streaming: false,
         invalidCitations: invalid.length ? invalid : undefined,
         caveats: caveats.length ? caveats : undefined,
         degraded,
-      });
+      }));
       // Hydrate tool cards from the persisted ToolRun audit records — the SSE
       // events carry only {id, tool, status} (spec studio-agent-rail §3.3).
       if (conversationId) {

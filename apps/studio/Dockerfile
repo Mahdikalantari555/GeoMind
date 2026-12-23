@@ -15,8 +15,13 @@ RUN printf 'server {\n\
   listen 80;\n\
   root /usr/share/nginx/html;\n\
   index index.html;\n\
+  client_max_body_size 500m;\n\
   location /api/ {\n\
     proxy_pass http://gateway:8000;\n\
+    proxy_http_version 1.1;\n\
+    proxy_set_header Connection "";\n\
+    proxy_buffering off;\n\
+    proxy_read_timeout 3600s;\n\
     proxy_set_header Host $host;\n\
     proxy_set_header X-Real-IP $remote_addr;\n\
   }\n\

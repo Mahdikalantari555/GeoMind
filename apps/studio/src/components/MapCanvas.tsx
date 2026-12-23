@@ -215,16 +215,16 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
 
   // basemap switch — skip the redundant rebuild when the style is already current
   // (the map is constructed with the satellite style; remounts must not re-enter it)
-  const styleKey = useRef("satellite#0");
+  const styleKey = useRef(`satellite#0#${s.online}`);
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const key = `${s.basemap}#${retry}`;
+    const key = `${s.basemap}#${retry}#${s.online}`;
     if (key === styleKey.current) return;
     styleKey.current = key;
     setTileErr(false);
     map.setStyle(buildStyle(s.basemap), { diff: false });
-  }, [s.basemap, retry]);
+  }, [s.basemap, retry, s.online]);
 
   // Per-layer tile failures: mark the affected raster layer so its row in the
   // layer tree offers a retry, instead of failing silently.

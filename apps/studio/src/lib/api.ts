@@ -352,6 +352,27 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
     const terminal = isTerminalJob(status);
     if (snapshotVersion !== undefined && snapshotVersion !== seen && !terminal) return;
     seen++;
+    if (terminal && payload.result === undefined) {
+      const path = `/jobs/${encodeURIComponent(jobId)}`;
+      void fetch(`${API_BASE}/api/v1${path}`)
+        .then(async (response) => {
+          if (response.status === 404) return payload;
+          return readJson<JobPayload>(response, `GET ${path}`);
+        })
+        .catch(() => payload)
+        .then((hydrated) => {
+          if (closed) return;
+          unsubscribe();
+          onEvent({
+            progress: hydrated.percent ?? Math.round((hydrated.progress ?? 0) * 100),
+            step: hydrated.stage ?? undefined,
+            status: hydrated.status === "completed" ? "complete" : hydrated.status,
+            log: hydrated.error ?? hydrated.detail ?? undefined,
+            result: hydrated.result,
+          });
+        });
+      return;
+    }
     if (terminal) unsubscribe();
     onEvent({
       progress: payload.percent ?? Math.round((payload.progress ?? 0) * 100),
