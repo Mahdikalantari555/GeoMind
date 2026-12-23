@@ -77,6 +77,22 @@ def list_files(pattern: str = Query(default="runs/**/*")) -> dict[str, object]:
     return {"files": files, "pattern": pattern}
 
 
+def _check_not_denied(target: Path, workspace: Path, raw_path: str) -> None:
+    """Deny dotfiles (.geofront/, .env, ...), SQLite DB files, and settings.yaml."""
+    rel = target.relative_to(workspace)
+    name_lower = target.name.lower()
+    if (
+        any(part.startswith(".") for part in rel.parts)
+        or name_lower == "settings.yaml"
+        or ".db" in name_lower
+    ):
+        raise GeoFrontError(
+            code="access_denied",
+            message=f"Access denied for sensitive path: {raw_path}",
+            status_code=403,
+        )
+
+
 @router.get("/download")
 def download_file(path: str = Query()) -> FileResponse:
     """Download a workspace file (sandboxed to workspace roots)."""
@@ -97,6 +113,7 @@ def download_file(path: str = Query()) -> FileResponse:
             message=f"Path '{path}' is outside the workspace",
             status_code=403,
         )
+    _check_not_denied(target, workspace, path)
 
     if not target.exists():
         raise GeoFrontError(
@@ -120,7 +137,7 @@ def preview_file(path: str = Query()) -> PlainTextResponse:
         raise GeoFrontError(
             code="workspace_not_open", message="No workspace is open.", status_code=409
         )
-    workspace = service.workspace_path
+    workspace = service.workspace_path.resolve()
 
     target = (workspace / path).resolve()
     if not target.is_relative_to(workspace):
@@ -129,6 +146,7 @@ def preview_file(path: str = Query()) -> PlainTextResponse:
             message=f"Path '{path}' is outside the workspace",
             status_code=403,
         )
+    _check_not_denied(target, workspace, path)
 
     if not target.exists():
         raise GeoFrontError(

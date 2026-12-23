@@ -23,8 +23,32 @@ log = logging.getLogger("geofront.auth")
 API_TOKEN_ENV = "GEOMIND_API_TOKEN"
 ADMIN_TOKEN_ENV = "GEOMIND_ADMIN_TOKEN"
 AUTH_MODE_ENV = "GEOMIND_AUTH"
+BIND_ENV = "GEOMIND_BIND"
+ALLOW_INSECURE_BIND_ENV = "GEOMIND_ALLOW_INSECURE_BIND"
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 BearerHeader = Annotated[str | None, Header(alias="Authorization")]
+
+
+def validate_bind_auth() -> None:
+    """Refuse non-loopback binds when auth is disabled unless explicitly opted in."""
+    bind = os.environ.get(BIND_ENV, "127.0.0.1").strip().lower()
+    if not bind or bind in _LOOPBACK_HOSTS:
+        return
+    if auth_enabled():
+        return
+    if os.environ.get(ALLOW_INSECURE_BIND_ENV, "").strip() == "1":
+        log.warning(
+            "%s=%s with auth disabled (allowed by %s=1). Do not expose to untrusted networks.",
+            BIND_ENV,
+            bind,
+            ALLOW_INSECURE_BIND_ENV,
+        )
+        return
+    raise RuntimeError(
+        f"Refusing to bind to non-loopback address {bind!r} with authentication disabled. "
+        f"Set {API_TOKEN_ENV} or explicitly opt in with {ALLOW_INSECURE_BIND_ENV}=1."
+    )
 
 
 def auth_enabled() -> bool:

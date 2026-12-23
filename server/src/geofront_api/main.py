@@ -89,11 +89,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     from fastapi.concurrency import run_in_threadpool
 
+    from .auth import validate_bind_auth
     from .jobs import get_job_manager
     from .routers.workspace import _open_workspace_path
     from .services.agent import get_agent_service
     from .state import get_state, restore_active_workspace
 
+    validate_bind_auth()
     get_event_bus().bind(asyncio.get_running_loop())
     get_job_manager().startup()
     log.info("GeoMind gateway starting up (api_prefix=%s)", API_PREFIX)

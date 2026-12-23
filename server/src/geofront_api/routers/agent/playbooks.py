@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
+from ...auth import ADMIN_DEPS
 from ...errors import GeoFrontError
 from ...services.agent import get_agent_service
 
@@ -115,7 +116,7 @@ class RunPlaybookRequest(BaseModel):
     params: dict[str, Any] = {}
 
 
-@router.post("/{name}/run")
+@router.post("/{name}/run", dependencies=ADMIN_DEPS)
 async def run_playbook(name: str, body: RunPlaybookRequest) -> dict[str, object]:
     """Run a playbook directly (no LLM involved)."""
     from geoagent.registry import RunContext
@@ -153,7 +154,7 @@ class SavePlaybookRequest(BaseModel):
     content: str
 
 
-@router.post("/save")
+@router.post("/save", dependencies=ADMIN_DEPS)
 async def save_playbook(req: SavePlaybookRequest) -> dict[str, object]:
     """Save a new playbook."""
     _validate_playbook_name(req.name)

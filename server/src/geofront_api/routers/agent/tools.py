@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
+from ...auth import ADMIN_DEPS
 from ...errors import GeoFrontError
 from ...services.agent import get_agent_service
 
@@ -42,7 +43,7 @@ class ToolCallRequest(BaseModel):
     args: dict[str, Any] = {}
 
 
-@router.post("/{tool_name}/call")
+@router.post("/{tool_name}/call", dependencies=ADMIN_DEPS)
 async def call_tool(tool_name: str, body: ToolCallRequest) -> dict[str, object]:
     """Call a registered tool directly (bypassing the LLM)."""
     service = get_agent_service()

@@ -177,6 +177,22 @@ def list_maps(pattern: str = Query(default="runs/**/*")) -> dict[str, object]:
     }
 
 
+def _check_not_denied(target: Path, root: Path, raw_path: str) -> None:
+    """Deny dotfiles (.geofront/, .env, ...), SQLite DB files, and settings.yaml."""
+    rel = target.relative_to(root.resolve())
+    name_lower = target.name.lower()
+    if (
+        any(part.startswith(".") for part in rel.parts)
+        or name_lower == "settings.yaml"
+        or ".db" in name_lower
+    ):
+        raise GeoFrontError(
+            code="access_denied",
+            message=f"Access denied for sensitive path: {raw_path}",
+            status_code=403,
+        )
+
+
 @router.get("/geojson")
 async def get_geojson(path: str = Query(description="relative artifact path")) -> dict[str, object]:
     state = get_state()
@@ -187,6 +203,7 @@ async def get_geojson(path: str = Query(description="relative artifact path")) -
 
     # resolve sandboxed
     target: Path | None = None
+    matched_root: Path | None = None
     for root in _roots():
         cand = (root / path).resolve()
         # ensure within root
@@ -196,10 +213,18 @@ async def get_geojson(path: str = Query(description="relative artifact path")) -
             continue
         if cand.exists() and cand.is_file():
             target = cand
+            matched_root = root
             break
-    if target is None:
+    if target is None or matched_root is None:
         raise GeoFrontError(
             code="file_not_found", message=f"GeoJSON not found: {path}", status_code=404
+        )
+    _check_not_denied(target, matched_root, path)
+    if target.suffix.lower() != ".geojson":
+        raise GeoFrontError(
+            code="invalid_geojson",
+            message="Only .geojson files are allowed.",
+            status_code=403,
         )
 
     try:
@@ -207,7 +232,14 @@ async def get_geojson(path: str = Query(description="relative artifact path")) -
     except Exception as exc:
         raise GeoFrontError(code="invalid_geojson", message=str(exc), status_code=422) from exc
 
-    feats = fc.get("features", []) if isinstance(fc, dict) else []
+    if not isinstance(fc, dict) or ("type" not in fc and "features" not in fc):
+        raise GeoFrontError(
+            code="invalid_geojson",
+            message="File is not a valid GeoJSON object (missing 'type' or 'features').",
+            status_code=422,
+        )
+
+    feats = fc.get("features", [])
     # summarize
     props_keys: set[str] = set()
     for f in feats[:20]:
@@ -234,6 +266,7 @@ async def get_zonal(
         )
 
     target: Path | None = None
+    matched_root: Path | None = None
     for root in _roots():
         cand = (root / path).resolve()
         try:
@@ -242,10 +275,18 @@ async def get_zonal(
             continue
         if cand.exists() and cand.is_file():
             target = cand
+            matched_root = root
             break
-    if target is None:
+    if target is None or matched_root is None:
         raise GeoFrontError(
             code="file_not_found", message=f"CSV not found: {path}", status_code=404
+        )
+    _check_not_denied(target, matched_root, path)
+    if target.suffix.lower() != ".csv":
+        raise GeoFrontError(
+            code="invalid_csv",
+            message="Only .csv files are allowed.",
+            status_code=403,
         )
 
     def _read() -> list[dict[str, Any]]:

@@ -440,6 +440,30 @@ def get_farm_report(farm_id: str) -> dict[str, object]:
     }
 
 
+def _confine_farm_path(raw_path: str, label: str) -> str:
+    """Ensure a user-supplied path stays inside an active workspace root."""
+    roots = [r.resolve() for r in _workspace_roots()]
+    if not roots:
+        raise GeoFrontError(
+            code="workspace_not_open", message="No workspace is open.", status_code=409
+        )
+    p = Path(raw_path).expanduser()
+    if p.is_absolute():
+        cand = p.resolve()
+        if any(cand.is_relative_to(r) for r in roots):
+            return str(cand)
+    else:
+        for r in roots:
+            cand = (r / p).resolve()
+            if cand.is_relative_to(r):
+                return str(cand)
+    raise GeoFrontError(
+        code="path_outside_sandbox",
+        message=f"{label} must stay inside the active workspace.",
+        status_code=403,
+    )
+
+
 @router.post("/{farm_id}/report")
 async def create_farm_report(farm_id: str, body: FarmReportRequest) -> dict[str, object]:
     _safe_farm_slug(farm_id)
@@ -462,6 +486,14 @@ async def create_farm_report(farm_id: str, body: FarmReportRequest) -> dict[str,
         # reuse discovered source
         src, _ = await run_in_threadpool(_find_farms_geojson)
         farms_path = str(src) if src else "farms.geojson"
+    else:
+        farms_path = _confine_farm_path(farms_path, "farms_path")
+    raster_paths = (
+        [_confine_farm_path(rp, "raster_paths") for rp in body.raster_paths]
+        if body.raster_paths
+        else None
+    )
+    out_dir = _confine_farm_path(body.out_dir, "out_dir") if body.out_dir else None
     raster_glob = body.raster_glob or "rasters/*.tif"
     indices = body.indices or ["NDVI"]
 
@@ -494,10 +526,10 @@ async def create_farm_report(farm_id: str, body: FarmReportRequest) -> dict[str,
             "raster_glob": raster_glob,
             "indices": indices,
         }
-        if body.raster_paths:
-            args["raster_paths"] = body.raster_paths
-        if body.out_dir:
-            args["out_dir"] = body.out_dir
+        if raster_paths:
+            args["raster_paths"] = raster_paths
+        if out_dir:
+            args["out_dir"] = out_dir
         result = registry.call("geo_farm_report", args, ctx)
         dump: dict[str, Any] = result.model_dump(mode="json")
         return dump
@@ -533,6 +565,8 @@ async def get_recommendation(
             if p.name == slug:
                 report_dir = str(p)
                 break
+    else:
+        report_dir = _confine_farm_path(report_dir, "report_dir")
 
     import time
 

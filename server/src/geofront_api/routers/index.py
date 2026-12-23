@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from geomemory import GeoMemory, GeoMemoryError
 
+from ..auth import ADMIN_DEPS
 from ..errors import GeoFrontError
 from ..state import get_state
 
@@ -64,7 +65,7 @@ async def get_index_manifest(space_id: str | None = None) -> dict[str, object]:
     }
 
 
-@router.post("/build")
+@router.post("/build", dependencies=ADMIN_DEPS)
 async def build_index(space_id: str | None = None) -> dict[str, object]:
     """Build the retrieval index for a space from stored embeddings."""
     ws: GeoMemory = get_state().require_workspace()
@@ -78,7 +79,7 @@ async def build_index(space_id: str | None = None) -> dict[str, object]:
     return {"status": "built", "space_id": target_space}
 
 
-@router.post("/rebuild")
+@router.post("/rebuild", dependencies=ADMIN_DEPS)
 async def rebuild_index(space_id: str | None = None) -> dict[str, object]:
     """Rebuild the index for a space from the SQLite source of truth."""
     ws = get_state().require_workspace()

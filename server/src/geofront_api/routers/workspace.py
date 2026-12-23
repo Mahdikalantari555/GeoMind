@@ -37,7 +37,7 @@ _WORKSPACE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,80}")
 # Restrict which process environment names can receive workspace credentials.
 # Registered custom-provider slots are also GEOMEMORY_PROVIDER_*_KEY, so they
 # are covered by this prefix. System variables such as PATH are never writable.
-_LLM_KEY_ENV_RE = re.compile(r"GEOMEMORY_[A-Z0-9_]+")
+_LLM_KEY_ENV_RE = re.compile(r"^GEOMEMORY_(?:[A-Z0-9_]+_)?(?:API_KEY|API_TOKEN)$")
 _DENIED_KEY_ENVS = {"PATH", "HOME", "SHELL", "PYTHONPATH", "LD_LIBRARY_PATH"}
 
 # Secret settings that are routed to process env only. They are never passed to
@@ -67,33 +67,17 @@ def _secrets_path(ws_path: Path | str) -> Path:
     return Path(ws_path) / ".geofront" / "secrets.json"
 
 
-def _load_persisted_secrets(ws_path: Path | str) -> dict[str, str]:
-    p = _secrets_path(ws_path)
-    if not p.is_file():
-        return {}
-    try:
-        import json
-
-        data = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return {str(k): str(v) for k, v in data.items()}
-    except Exception:
-        pass
-    return {}
-
-
-def _save_persisted_secrets(ws_path: Path | str, secrets: dict[str, str]) -> None:
-    p = _secrets_path(ws_path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    import json
-
-    # The file holds provider API keys: create it owner-readable only, and
-    # tighten an existing file that predates this rule.
-    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(secrets, indent=2))
-    with contextlib.suppress(OSError):
-        os.chmod(p, 0o600)
+def _confine_to_workspace_root(target: Path) -> Path:
+    """Ensure ``target`` resolves inside ``get_default_workspace_root()``."""
+    allowed_root = get_default_workspace_root().resolve()
+    resolved = target.expanduser().resolve()
+    if not resolved.is_relative_to(allowed_root):
+        raise GeoFrontError(
+            code="path_outside_sandbox",
+            message="Workspace path must stay inside the default workspace root.",
+            status_code=403,
+        )
+    return resolved
 
 
 def _open_workspace_path(raw_path: str) -> GeoMemory:
@@ -119,16 +103,6 @@ def _open_workspace_path(raw_path: str) -> GeoMemory:
                     continue
         if ws is None:
             raise
-
-    if getattr(ws.settings, "persist_secrets", False):
-        secrets = _load_persisted_secrets(ws.path)
-        for k, v in secrets.items():
-            validated = _validate_key_env(k)
-            if validated is None:
-                log.warning("secrets.json: ignoring non-conforming env var name %r", k)
-                continue
-            if v:
-                os.environ[validated] = v
     return ws
 
 
@@ -155,17 +129,12 @@ def _settings_response(settings: Any) -> dict[str, object]:
     return cast(dict[str, object], settings.model_dump(mode="json"))
 
 
-@router.post("/create", status_code=201)
+@router.post("/create", status_code=201, dependencies=ADMIN_DEPS)
 async def create_workspace(req: CreateWorkspaceRequest) -> dict[str, object]:
     state = get_state()
-    # Resolve empty path → DEFAULT_WORKSPACE_ROOT (GEOFOND_WORKSPACE)
+    # Resolve empty path → DEFAULT_WORKSPACE_ROOT (GEOMIND_WORKSPACE)
     raw = (req.path or "").strip()
-    if not raw:
-        from ..state import get_default_workspace_root
-
-        base = get_default_workspace_root()
-    else:
-        base = Path(raw).expanduser()
+    base = get_default_workspace_root() if not raw else Path(raw).expanduser()
     # Files must live in path/workspacename/ — enforce nested mkdir per spec
     safe_name = req.name.strip()
     if not _WORKSPACE_NAME_RE.fullmatch(safe_name) or ".." in safe_name:
@@ -175,8 +144,9 @@ async def create_workspace(req: CreateWorkspaceRequest) -> dict[str, object]:
             status_code=422,
         )
     target = base / safe_name if base.name != safe_name else base
+    target = _confine_to_workspace_root(target)
     target.mkdir(parents=True, exist_ok=True)
-    full_path = str(target.resolve())
+    full_path = str(target)
     log.info("create workspace: target=%s name=%s base=%s", full_path, req.name, req.path)
     async with state.write_lock:
         await state._close_locked()
@@ -231,13 +201,14 @@ async def create_workspace(req: CreateWorkspaceRequest) -> dict[str, object]:
     }
 
 
-@router.post("/open")
+@router.post("/open", dependencies=ADMIN_DEPS)
 async def open_workspace(req: OpenWorkspaceRequest) -> dict[str, object]:
     log.info("open workspace: path=%s", req.path)
+    safe_path = str(_confine_to_workspace_root(Path(req.path)))
     state = get_state()
     async with state.write_lock:
         try:
-            ws = await run_in_threadpool(_open_workspace_path, req.path)
+            ws = await run_in_threadpool(_open_workspace_path, safe_path)
         except WorkspaceNotFoundError as exc:
             raise GeoFrontError(
                 code="workspace_not_found",
@@ -259,7 +230,7 @@ async def open_workspace(req: OpenWorkspaceRequest) -> dict[str, object]:
     }
 
 
-@router.post("/close")
+@router.post("/close", dependencies=ADMIN_DEPS)
 async def close_workspace() -> dict[str, object]:
     state = get_state()
     await state.close()
@@ -384,26 +355,23 @@ async def update_settings(req: UpdateSettingsRequest) -> dict[str, object]:
         except ValueError as exc:
             raise GeoFrontError(code="invalid_setting", message=str(exc), status_code=422) from exc
 
+    if raw.get("persist_secrets") is True:
+        raise GeoFrontError(
+            code="persist_secrets_disabled",
+            message="Plaintext secret persistence is disabled; configure provider keys via environment variables.",
+            status_code=400,
+        )
     if api_key_value is not None and key_env is not None:
-        os.environ[key_env] = str(api_key_value)
-        log.info("LLM API key set via settings for env var %s (value hidden)", key_env)
+        key_text = str(api_key_value)
+        if key_text:
+            os.environ[key_env] = key_text
+            log.info("LLM API key set via settings for env var %s (value hidden)", key_env)
+        else:
+            os.environ.pop(key_env, None)
+            log.info("LLM API key cleared via settings for env var %s", key_env)
 
-    # Optional local secret persistence
-    should_persist = getattr(updated, "persist_secrets", False)
-    if should_persist:
-        cur = _load_persisted_secrets(ws.path)
-        dirty = False
-        if api_key_value is not None and key_env is not None:
-            cur[key_env] = str(api_key_value)
-            dirty = True
-        for field, env_name in _ENV_SECRET_FIELDS.items():
-            if field in secret_changes:
-                cur[env_name] = secret_changes[field]
-                dirty = True
-        if dirty:
-            _save_persisted_secrets(ws.path, cur)
-    elif changes.get("persist_secrets") is False:
-        # If explicitly disabled, remove secrets file
+    # Plaintext .geofront/secrets.json persistence is disabled; clean up any legacy file
+    if changes.get("persist_secrets") is False:
         sec_file = _secrets_path(ws.path)
         if sec_file.is_file():
             with contextlib.suppress(OSError):

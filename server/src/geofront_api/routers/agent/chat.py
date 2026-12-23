@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from ...auth import ADMIN_DEPS
 from ...errors import GeoFrontError
 from ...services.agent import get_agent_service
 
@@ -160,7 +161,7 @@ class AgentRunRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-@router.post("/run")
+@router.post("/run", dependencies=ADMIN_DEPS)
 async def run_agent(body: AgentRunRequest) -> dict[str, object]:
     """Run an agent tool or playbook directly against the active workspace."""
     service = get_agent_service()

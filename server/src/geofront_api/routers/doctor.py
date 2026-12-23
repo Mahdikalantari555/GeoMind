@@ -13,6 +13,7 @@ from geomemory import (
     probe_llm_reachability,
 )
 
+from ..auth import ADMIN_DEPS
 from ..state import get_default_workspace_root, get_state
 
 router = APIRouter(prefix="/doctor", tags=["doctor"])
@@ -83,7 +84,7 @@ def _normalize_llm_probe(raw: dict[str, object]) -> dict[str, object]:
     return res
 
 
-@router.get("")
+@router.get("", dependencies=ADMIN_DEPS)
 async def doctor() -> dict[str, object]:
     """Environment + active-workspace diagnostics (no secret values).
 
@@ -239,7 +240,7 @@ async def doctor() -> dict[str, object]:
     }
 
 
-@router.get("/llm")
+@router.get("/llm", dependencies=ADMIN_DEPS)
 async def doctor_llm(test: bool = False) -> dict[str, object]:
     """Probe the configured LLM provider configuration (no secret values).
 
