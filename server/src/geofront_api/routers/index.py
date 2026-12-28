@@ -70,9 +70,9 @@ async def build_index(space_id: str | None = None) -> dict[str, object]:
     """Build the retrieval index for a space from stored embeddings."""
     ws: GeoMemory = get_state().require_workspace()
     target_space = space_id or getattr(ws, "active_space_id", "text.nomic.v1")
+    await run_in_threadpool(_auto_download_fallback, ws)
     async with get_state().write_lock:
         try:
-            await run_in_threadpool(_auto_download_fallback, ws)
             await run_in_threadpool(ws.build_index, target_space)
         except GeoMemoryError as exc:
             raise GeoFrontError(code="index_build_failed", message=str(exc)) from exc
@@ -84,9 +84,9 @@ async def rebuild_index(space_id: str | None = None) -> dict[str, object]:
     """Rebuild the index for a space from the SQLite source of truth."""
     ws = get_state().require_workspace()
     target_space = space_id or getattr(ws, "active_space_id", "text.nomic.v1")
+    await run_in_threadpool(_auto_download_fallback, ws)
     async with get_state().write_lock:
         try:
-            await run_in_threadpool(_auto_download_fallback, ws)
             await run_in_threadpool(ws.rebuild_index, target_space)
         except GeoMemoryError as exc:
             raise GeoFrontError(code="index_rebuild_failed", message=str(exc)) from exc

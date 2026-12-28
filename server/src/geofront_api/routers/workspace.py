@@ -343,6 +343,12 @@ async def update_settings(req: UpdateSettingsRequest) -> dict[str, object]:
             )
         if explicit_key_env is not None:
             raw["llm_api_key_env"] = key_env
+    if raw.get("persist_secrets") is True:
+        raise GeoFrontError(
+            code="persist_secrets_disabled",
+            message="Plaintext secret persistence is disabled; configure provider keys via environment variables.",
+            status_code=400,
+        )
     changes = {k: v for k, v in raw.items() if v is not None}
     changes.update(secret_changes)
     async with get_state().write_lock:
@@ -355,12 +361,6 @@ async def update_settings(req: UpdateSettingsRequest) -> dict[str, object]:
         except ValueError as exc:
             raise GeoFrontError(code="invalid_setting", message=str(exc), status_code=422) from exc
 
-    if raw.get("persist_secrets") is True:
-        raise GeoFrontError(
-            code="persist_secrets_disabled",
-            message="Plaintext secret persistence is disabled; configure provider keys via environment variables.",
-            status_code=400,
-        )
     if api_key_value is not None and key_env is not None:
         key_text = str(api_key_value)
         if key_text:

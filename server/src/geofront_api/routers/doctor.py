@@ -59,10 +59,19 @@ def _probe_sqlite_vec() -> dict[str, object]:
     return {"installed": installed, "loadable": loadable, "version": version}
 
 
+def _probe_module(name: str) -> bool:
+    """Return True if an optional Python package can be imported."""
+    import importlib.util
+
+    return importlib.util.find_spec(name) is not None
+
+
 def _normalize_llm_probe(raw: dict[str, object]) -> dict[str, object]:
-    """Return flat LLM probe shape: provider, key_env, key_configured, base_url, model_id, context_window."""
+    """Return flat LLM probe shape: provider, key_env, key_configured, base_url, model_id, context_window, ok."""
     # geomemory returns keys: provider, model_id, api_base_url, key_env, key_set, context_window
     # gateway fallback returns: provider, key_env, key_configured, base_url, model_id
+    reachable = raw.get("reachable")
+    ok_val: bool | None = reachable if isinstance(reachable, bool) else None
     res: dict[str, object] = {
         "provider": raw.get("provider"),
         "key_env": raw.get("key_env"),
@@ -72,6 +81,7 @@ def _normalize_llm_probe(raw: dict[str, object]) -> dict[str, object]:
         "base_url": raw.get("base_url") if "base_url" in raw else raw.get("api_base_url"),
         "model_id": raw.get("model_id"),
         "context_window": raw.get("context_window"),
+        "ok": ok_val,
     }
     if "reachable" in raw:
         res["reachable"] = raw.get("reachable")
@@ -183,7 +193,7 @@ async def doctor() -> dict[str, object]:
     embedding_model_available = bool(
         _emb_raw.get("active_space_id")
         or _emb_raw.get("active_backend")
-        in ("onnx", "sentence-transformers", "openai", "voyage", "custom")
+        in ("hashing", "llama-cpp", "llamacpp", "onnx", "sentence-transformers", "openai", "voyage", "custom")
     )
     embedding_diag = {**_emb_raw, "model_available": embedding_model_available}
 
@@ -230,12 +240,22 @@ async def doctor() -> dict[str, object]:
         "sqlite_vec": sqlite_vec_diag,
     }
 
+    capabilities = {
+        "vision_installed": _probe_module("torch")
+        and (_probe_module("olmoearth_pretrain") or _probe_module("olmoearth_pretrain_minimal")),
+        "opendataloader_installed": _probe_module("opendataloader_pdf"),
+        "qdrant_installed": _probe_module("qdrant_client"),
+        "lancedb_installed": _probe_module("lancedb"),
+        "sqlite_vec_installed": bool(sqlite_vec_diag.get("loadable")),
+    }
+
     return {
         "environment": environment,
         "workspace": workspace,
         "workspace_open": workspace_open,
         "embedding": embedding_diag,
         "diagnostics": diagnostics,
+        "capabilities": capabilities,
         "resolved_workspace_root": resolved_workspace_root,
     }
 
