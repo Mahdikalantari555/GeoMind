@@ -188,3 +188,113 @@ def test_missing_dep_error_names_extra(tmp_path, monkeypatch):
     }, ctx)
     assert res.status == "failed"
     assert "geoagent[rs]" in res.error
+
+
+def test_resolve_rejects_traversal_and_escaping_symlinks(env, tmp_path):
+    ctx, _, ws = env
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.tif"
+    secret.write_bytes(b"secret")
+    inside = ws / "inside.tif"
+    inside.write_bytes(b"ok")
+
+    # Valid relative, absolute-inside, and internal symlink resolve cleanly.
+    assert gis_tools._resolve(ctx, "inside.tif") == inside.resolve()
+    assert gis_tools._resolve(ctx, str(inside)) == inside.resolve()
+    internal_link = ws / "internal_link.tif"
+    internal_link.symlink_to(inside)
+    assert gis_tools._resolve(ctx, "internal_link.tif") == inside.resolve()
+
+    # Escaping relative, absolute, tilde, and NUL paths are rejected.
+    for bad in ("../outside/secret.tif", "sub/../../outside/secret.tif", str(secret), "~/x.tif", "a\x00b"):
+        with pytest.raises(ValueError):
+            gis_tools._resolve(ctx, bad)
+
+    # Symlink file and symlink directory pointing outside workspace are rejected.
+    file_link = ws / "escape_file.tif"
+    file_link.symlink_to(secret)
+    dir_link = ws / "escape_dir"
+    dir_link.symlink_to(outside)
+    for bad in (
+        "escape_file.tif",
+        str(file_link),
+        "escape_dir/secret.tif",
+        "escape_dir/new_output.tif",
+        f"escape_dir/../{ws.name}/inside.tif",
+    ):
+        with pytest.raises(ValueError):
+            gis_tools._resolve(ctx, bad)
+
+
+def test_zonal_stats_nodata_share_uses_interior_pixels_and_handles_empty(env):
+    import csv
+
+    from rasterio.mask import raster_geometry_mask
+
+    ctx, reg, ws = env
+    arr = np.arange(100, dtype="float32").reshape((10, 10))
+    # Diamond polygon inside [0..10] x [0..10] in pixel coords (origin 48.3, 31.6, res 0.01).
+    diamond = {
+        "type": "Polygon",
+        "coordinates": [[[48.35, 31.60], [48.40, 31.55], [48.35, 31.50], [48.30, 31.55], [48.35, 31.60]]],
+    }
+    # All-nodata polygon in top-left 2x2 block.
+    all_nd = {
+        "type": "Polygon",
+        "coordinates": [[[48.30, 31.60], [48.32, 31.60], [48.32, 31.58], [48.30, 31.58], [48.30, 31.60]]],
+    }
+    arr[0:2, 0:2] = -9999.0
+    # Put 2 nodata values (one sentinel, one NaN) strictly inside the diamond.
+    arr[5, 5] = -9999.0
+    arr[4, 5] = np.nan
+    # Valid small polygon with lower mean than diamond so we test sorting.
+    low_poly = {
+        "type": "Polygon",
+        "coordinates": [[[48.30, 31.52], [48.32, 31.52], [48.32, 31.50], [48.30, 31.50], [48.30, 31.52]]],
+    }
+    arr[8:10, 0:2] = 1.0
+    # Disjoint polygon outside raster extent.
+    disjoint = {
+        "type": "Polygon",
+        "coordinates": [[[50.0, 35.0], [50.1, 35.0], [50.1, 35.1], [50.0, 35.1], [50.0, 35.0]]],
+    }
+    tif = ws / "diag.tif"
+    make_tif(tif, {1: arr})
+
+    with rasterio.open(tif) as src:
+        outside_mask, _, window = raster_geometry_mask(src, [diamond], crop=True)
+        interior = ~outside_mask
+        assert interior.sum() < outside_mask.size  # bbox strictly larger than diamond
+        raw_vals = src.read(1, window=window).astype(np.float64)[interior]
+        valid = raw_vals[np.isfinite(raw_vals) & (raw_vals != -9999.0)]
+        expected_nd_share = round(float(interior.sum() - valid.size) / float(interior.sum()), 4)
+        expected_mean = round(float(np.mean(valid)), 4)
+
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {"type": "Feature", "properties": {"farm_id": "diamond"}, "geometry": diamond},
+            {"type": "Feature", "properties": {"farm_id": "all_nd"}, "geometry": all_nd},
+            {"type": "Feature", "properties": {"farm_id": "low"}, "geometry": low_poly},
+            {"type": "Feature", "properties": {"farm_id": "disjoint"}, "geometry": disjoint},
+        ],
+    }
+    (ws / "polys.geojson").write_text(json.dumps(fc), encoding="utf-8")
+    res = reg.call(
+        "geo_zonal_stats",
+        {"raster_tif": "diag.tif", "polygons_geojson": "polys.geojson", "out_csv": "out.csv"},
+        ctx,
+    )
+    assert res.status == "ok", res.error
+    assert res.value["row_count"] == 4
+    # All-nodata and disjoint polygons must not appear in lowest_mean_first.
+    assert [r["farm_id"] for r in res.value["lowest_mean_first"]] == ["low", "diamond"]
+    rows = {r["farm_id"]: r for r in csv.DictReader((ws / "out.csv").open(encoding="utf-8"))}
+    assert float(rows["diamond"]["nodata_share"]) == expected_nd_share
+    assert float(rows["diamond"]["mean"]) == expected_mean
+    assert float(rows["diamond"]["count"]) == float(valid.size)
+    assert float(rows["all_nd"]["count"]) == 0.0
+    assert float(rows["all_nd"]["nodata_share"]) == 1.0
+    assert rows["all_nd"]["mean"] == ""
+    assert rows["disjoint"]["error"]

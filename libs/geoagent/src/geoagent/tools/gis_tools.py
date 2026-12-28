@@ -24,6 +24,7 @@ from geospatial_core import (
     compute_spectral_index,
     polygonize_array,
     reclassify_array,
+    zonal_statistics,
 )
 from geospatial_core import (
     evi as _geo_evi,
@@ -83,8 +84,43 @@ def _stats(arr: np.ndarray) -> dict[str, float]:
 
 
 def _resolve(ctx: RunContext, raw: str) -> Path:
-    p = Path(raw)
-    return p if p.is_absolute() else ctx.workspace_dir / p
+    if not raw or "\x00" in raw or raw.startswith("~"):
+        raise ValueError(f"path '{raw}' escapes workspace root")
+    root = ctx.workspace_dir.resolve()
+    candidate = Path(raw)
+    joined = candidate if candidate.is_absolute() else ctx.workspace_dir / candidate
+    try:
+        resolved = joined.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"path '{raw}' cannot be resolved: {exc}") from exc
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"path '{raw}' escapes workspace root")
+    # Reject any symlink component inside the workspace that targets outside
+    # the workspace root (including chains that traverse back via '..').
+    rel_parts: tuple[str, ...] | None = None
+    if not candidate.is_absolute():
+        rel_parts = candidate.parts
+    else:
+        for base in (ctx.workspace_dir, root):
+            try:
+                rel_parts = candidate.relative_to(base).parts
+                break
+            except ValueError:
+                continue
+    if rel_parts is not None:
+        cur = root
+        for part in rel_parts:
+            if part in ("", "."):
+                continue
+            cur = cur / part
+            if cur.is_symlink():
+                try:
+                    target = cur.resolve(strict=False)
+                except (OSError, RuntimeError) as exc:
+                    raise ValueError(f"path '{raw}' cannot be resolved: {exc}") from exc
+                if not target.is_relative_to(root):
+                    raise ValueError(f"path '{raw}' escapes workspace root via symlink")
+    return resolved
 
 
 def register(registry: Registry) -> None:
@@ -322,7 +358,7 @@ def register(registry: Registry) -> None:
     )
     def geo_zonal_stats(args: dict[str, Any], ctx: RunContext) -> ToolResult:
         rasterio = _require("rasterio")
-        from rasterio.mask import mask as rio_mask
+        from rasterio.mask import raster_geometry_mask
 
         raster_path = _resolve(ctx, args["raster_tif"])
         poly_path = _resolve(ctx, args["polygons_geojson"])
@@ -334,28 +370,29 @@ def register(registry: Registry) -> None:
         rows: list[dict[str, Any]] = []
         with rasterio.open(raster_path) as src:
             nodata = src.nodata
+            sentinel = float("nan") if nodata is None else nodata
             for feature in fc.get("features", []):
                 props = feature.get("properties", {})
                 row_id = props.get(id_field, f"poly_{len(rows)}")
                 try:
-                    clipped, _ = rio_mask(src, [feature["geometry"]], crop=True, filled=False)
+                    outside_mask, _, window = raster_geometry_mask(
+                        src, [feature["geometry"]], crop=True
+                    )
                 except ValueError as exc:
                     rows.append({id_field: row_id, "error": str(exc)[:120]})
                     continue
-                # `rio_mask(..., filled=False)` returns a masked array whose mask
-                # already marks nodata. `astype` keeps both the values *and* the
-                # mask, but converting to a plain ndarray drops the mask and
-                # resurrects the nodata values, so average over `np.ma` only.
-                masked = np.ma.masked_invalid(clipped[0].astype(np.float64))
-                if nodata is not None:
-                    masked = np.ma.masked_equal(masked, nodata)
-                band = masked.filled(np.nan)
-                st = _stats(band)
-                total_px = band.size
-                st["nodata_share"] = (
-                    round(float((~np.isfinite(band)).sum()) / total_px, 4) if total_px else 1.0
+                # Extract only pixels whose centers fall inside the polygon so
+                # `nodata_share` divides by interior zone pixels, not the crop bbox.
+                interior = ~outside_mask
+                data = src.read(1, window=window, masked=True).astype(np.float64)
+                vals = np.ma.filled(data, np.nan)[interior]
+                st = zonal_statistics(vals, nodata=sentinel)
+                rows.append(
+                    {
+                        id_field: row_id,
+                        **{k: (round(v, 4) if v is not None else None) for k, v in st.items()},
+                    }
                 )
-                rows.append({id_field: row_id, **{k: round(v, 4) for k, v in st.items()}})
 
         fieldnames = sorted({k for r in rows for k in r})
         with open(out_path, "w", newline="", encoding="utf-8") as f:
@@ -364,7 +401,11 @@ def register(registry: Registry) -> None:
             writer.writerows(rows)
 
         numeric = [
-            r for r in rows if isinstance(r.get(id_field), (str, int)) and "mean" in r
+            r
+            for r in rows
+            if isinstance(r.get(id_field), (str, int))
+            and isinstance(r.get("mean"), (int, float))
+            and np.isfinite(r["mean"])
         ]
         worst = sorted(numeric, key=lambda r: r["mean"])[:5]
         return ToolResult(
