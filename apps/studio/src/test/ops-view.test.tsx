@@ -103,7 +103,7 @@ describe("OpsView diagnostics and keyboard access", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "testLlmConnection" }));
     await waitFor(() => expect(mocks.probeLlmDoctor).toHaveBeenCalledWith(true));
-    expect(await screen.findByText("llmReachable")).toBeTruthy();
+    expect((await screen.findAllByText("llmReachable")).length).toBe(2);
     expect(screen.getByText("145 ms")).toBeTruthy();
 
     mocks.probeLlmDoctor.mockRejectedValueOnce(Object.assign(new Error("forbidden"), { status: 403 }));

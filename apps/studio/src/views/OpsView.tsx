@@ -94,6 +94,7 @@ export function OpsView() {
   const statusText = (value: boolean | null) =>
     value === null ? s.t("healthNotInstrumented") : value ? s.t("healthOk") : s.t("healthDegraded");
 
+  const llmOk = tri(llmProbe?.reachable ?? doctor?.checks.llm);
   const health: { name: string; ok: boolean | null; detail: string }[] = [
     {
       name: s.t("healthGateway"),
@@ -102,8 +103,10 @@ export function OpsView() {
     },
     {
       name: s.t("healthLlm"),
-      ok: tri(llmProbe?.reachable ?? doctor?.checks.llm),
-      detail: doctor?.details.find((d) => d.startsWith("llm=")) ?? statusText(tri(doctor?.checks.llm)),
+      ok: llmOk,
+      detail: llmProbe
+        ? s.t(llmProbe.reachable ? "llmReachable" : "llmUnreachable")
+        : doctor?.details.find((d) => d.startsWith("llm=")) ?? statusText(tri(doctor?.checks.llm)),
     },
     {
       name: s.t("healthTextEmbedding"),

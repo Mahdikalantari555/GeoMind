@@ -22,6 +22,7 @@ export function MapView() {
   const [name, setName] = useState("");
   const [cursor, setCursor] = useState<[number, number] | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({ scenes: true, indices: true, vectors: true, rois: true });
+  const [mobileLayersOpen, setMobileLayersOpen] = useState(false);
   const roiLayer = s.layers.find((l) => l.group === "rois");
   const roisVisible = roiLayer?.visible ?? true;
 
@@ -55,18 +56,35 @@ export function MapView() {
   };
 
   return (
-    <div className="flex h-full min-h-0">
-      {/* Layer tree */}
-      <aside className="flex w-72 shrink-0 flex-col border-e border-line bg-surface">
-        <div className="flex items-center justify-between border-b border-line px-3 py-2">
+    <div className="relative flex h-full min-h-0">
+      {/* Layer tree (collapsible drawer on mobile) */}
+      <aside
+        className={cn(
+          "w-72 shrink-0 flex-col border-e border-line bg-surface",
+          mobileLayersOpen
+            ? "absolute inset-y-0 start-0 z-20 flex shadow-lg md:static md:shadow-none"
+            : "hidden md:flex",
+        )}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
           <div className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
             <Layers className="h-3.5 w-3.5" /> {s.t("layers")}
           </div>
-          <select aria-label={s.t("basemap")} value={s.basemap} onChange={(e) => s.setBasemap(e.target.value as Basemap)} className="h-6 rounded border border-line bg-canvas px-1 text-[11px]">
-            <option value="satellite">{s.t("satellite")}</option>
-            <option value="topo">{s.t("topo")}</option>
-            <option value="gray">{s.t("gray")}</option>
-          </select>
+          <div className="flex items-center gap-1">
+            <select aria-label={s.t("basemap")} value={s.basemap} onChange={(e) => s.setBasemap(e.target.value as Basemap)} className="h-6 rounded border border-line bg-canvas px-1 text-[11px]">
+              <option value="satellite">{s.t("satellite")}</option>
+              <option value="topo">{s.t("topo")}</option>
+              <option value="gray">{s.t("gray")}</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setMobileLayersOpen(false)}
+              aria-label={s.t("closePanel")}
+              className="grid h-6 w-6 place-items-center rounded text-muted hover:bg-canvas hover:text-ink focus-visible:outline-2 focus-visible:outline-brand md:hidden"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
           {GROUPS.map((g) => {
@@ -225,6 +243,14 @@ export function MapView() {
       {/* Canvas */}
       <div className="relative min-w-0 flex-1">
         <MapCanvas frozen={!!finished} drawMode={drawMode} draft={draft} setDraft={setDraft} onFinish={finish} onCursor={setCursor} />
+        <button
+          type="button"
+          onClick={() => setMobileLayersOpen(true)}
+          aria-label={s.t("layers")}
+          className="absolute start-3 bottom-11 z-10 flex items-center gap-1.5 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-[12px] font-medium shadow-sm backdrop-blur focus-visible:outline-2 focus-visible:outline-brand md:hidden"
+        >
+          <Layers className="h-3.5 w-3.5 text-brand" /> {s.t("layers")}
+        </button>
         {/* Active ROI chip */}
         {s.activeRoi && (
           <div className="absolute start-3 top-3 flex items-center gap-2 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 shadow-sm backdrop-blur">

@@ -34,11 +34,14 @@ export function AgentRail() {
   }, [s.messages, busy]);
 
   useEffect(() => {
-    if (!s.online) return;
+    if (!s.online || s.workspaceStatus !== "open") {
+      setLivePlaybooks([]);
+      return;
+    }
     void listPlaybooks()
       .then(setLivePlaybooks)
       .catch(() => setLivePlaybooks([]));
-  }, [s.online]);
+  }, [s.online, s.workspaceStatus]);
 
   /** Live gateway chat: POST /agent/chat SSE. No scripted replies (F-095). */
   const sendLive = async (text: string) => {
@@ -304,7 +307,11 @@ export function AgentRail() {
           </div>
           {s.activeRoi && (
             <div className="mt-1 px-1 text-[10.5px] text-muted">
-              context: <Mono>{s.activeRoi.name}</Mono> · {s.t("privacy")}
+              {s.lang === "fa" ? "محدوده:" : "context:"}{" "}
+              <bdi dir="ltr">
+                <Mono>{s.activeRoi.name}</Mono>
+              </bdi>{" "}
+              · {s.t("privacy")}
             </div>
           )}
         </form>
