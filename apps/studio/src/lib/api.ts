@@ -339,10 +339,12 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
   let closed = false;
   let seen = 0;
   let snapshot: AbortController | undefined;
+  let hydration: AbortController | undefined;
   const unsubscribe = () => {
     if (closed) return;
     closed = true;
     snapshot?.abort();
+    hydration?.abort();
     clearTimeout(retry);
     es?.close();
   };
@@ -351,17 +353,21 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
     const status = payload.status === "completed" ? "complete" : payload.status;
     const terminal = isTerminalJob(status);
     if (snapshotVersion !== undefined && snapshotVersion !== seen && !terminal) return;
-    seen++;
     if (terminal && payload.result === undefined) {
+      if (hydration) return;
+      seen++;
+      snapshot?.abort();
+      const ctrl = new AbortController();
+      hydration = ctrl;
       const path = `/jobs/${encodeURIComponent(jobId)}`;
-      void fetch(`${API_BASE}/api/v1${path}`)
+      void Promise.resolve(fetch(`${API_BASE}/api/v1${path}`, { signal: ctrl.signal }))
         .then(async (response) => {
-          if (response.status === 404) return payload;
+          if (!response || response.status === 404) return payload;
           return readJson<JobPayload>(response, `GET ${path}`);
         })
         .catch(() => payload)
         .then((hydrated) => {
-          if (closed) return;
+          if (ctrl.signal.aborted || closed) return;
           unsubscribe();
           onEvent({
             progress: hydrated.percent ?? Math.round((hydrated.progress ?? 0) * 100),
@@ -373,6 +379,7 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
         });
       return;
     }
+    seen++;
     if (terminal) unsubscribe();
     onEvent({
       progress: payload.percent ?? Math.round((payload.progress ?? 0) * 100),
@@ -396,7 +403,7 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
       if (payload) deliver(payload);
     });
     stream.onopen = () => {
-      if (closed || es !== stream) return;
+      if (closed || hydration || es !== stream) return;
       // A fast job can finish between the POST and the SSE handshake. The
       // snapshot also picks up events missed during an automatic reconnect.
       snapshot?.abort();
@@ -415,7 +422,7 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
         .catch(() => { /* the stream remains the primary source of progress */ });
     };
     stream.onerror = () => {
-      if (closed || es !== stream) return;
+      if (closed || hydration || es !== stream) return;
       snapshot?.abort();
       onEvent({ progress: 0, status: "reconnecting" });
       // Transient disconnects use native retry. A failed HTTP handshake (for

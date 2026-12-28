@@ -136,7 +136,12 @@ describe("AgentRail live chat (F-095)", () => {
     fireEvent.change(screen.getByPlaceholderText("typeMessage"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: /Send message/ }));
 
-    await waitFor(() => expect(screen.getByText("Agent not initialized")).toBeTruthy());
+    await waitFor(() => {
+      const matches = screen.getAllByText("Agent not initialized");
+      expect(matches).toHaveLength(2);
+      expect(matches.some((el) => el.tagName === "DIV")).toBe(true);
+      expect(matches.some((el) => el.tagName === "LI")).toBe(true);
+    });
     expect(screen.getByText("configureLlm")).toBeTruthy();
   });
 

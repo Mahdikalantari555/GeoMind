@@ -212,7 +212,10 @@ describe("online job tracking", () => {
   }
 
   it.each(["error", "failed", "cancelled", "completed"])("closes on %s but not on a transport error", async (status) => {
-    const { subscribeJob } = await onlineApi();
+    const { subscribeJob, fetchMock } = await onlineApi();
+    fetchMock.mockResolvedValueOnce(Response.json({
+      id: "j", status, percent: 100, result: { ok: true },
+    }));
     const onEvent = vi.fn();
     const unsubscribe = subscribeJob("j", onEvent);
     const stream = FakeEventSource.current;
@@ -224,10 +227,64 @@ describe("online job tracking", () => {
     expect(stream.close).not.toHaveBeenCalled();
     stream.progress("j", "running", 45);
     stream.progress("j", status, 50);
-    expect(stream.close).toHaveBeenCalledTimes(1);
-    expect(onEvent).toHaveBeenLastCalledWith(expect.objectContaining({ status: status === "completed" ? "complete" : status }));
+    await vi.waitFor(() => expect(stream.close).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onEvent).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        status: status === "completed" ? "complete" : status,
+        progress: 100,
+        result: { ok: true },
+      }),
+    ));
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/v1/jobs/j",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     unsubscribe();
     expect(stream.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the SSE payload when terminal hydration returns 404", async () => {
+    const { subscribeJob, fetchMock } = await onlineApi();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const onEvent = vi.fn();
+    subscribeJob("j", onEvent);
+    const stream = FakeEventSource.current;
+    stream.progress("j", "completed", 100);
+    await vi.waitFor(() => expect(stream.close).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(onEvent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "complete", progress: 100, result: undefined }),
+    ));
+  });
+
+  it("aborts in-flight terminal hydration on unsubscribe without firing onEvent", async () => {
+    const { subscribeJob, fetchMock } = await onlineApi();
+    let capturedSignal: AbortSignal | null | undefined;
+    let rejectFetch!: (err: unknown) => void;
+    fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
+      capturedSignal = init?.signal;
+      return new Promise((_resolve, reject) => {
+        rejectFetch = reject;
+      });
+    });
+    const onEvent = vi.fn();
+    const unsubscribe = subscribeJob("j", onEvent);
+    const stream = FakeEventSource.current;
+    stream.progress("j", "completed", 100);
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/jobs/j", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(capturedSignal?.aborted).toBe(false);
+    // Duplicate terminal events and stream errors while hydrating must not start another fetch or emit reconnecting.
+    stream.progress("j", "completed", 100);
+    stream.onerror?.();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onEvent).not.toHaveBeenCalled();
+
+    unsubscribe();
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(stream.close).toHaveBeenCalledTimes(1);
+    rejectFetch(new DOMException("Aborted", "AbortError"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onEvent).not.toHaveBeenCalled();
   });
 
   it("opens a new stream when a failed handshake prevents native retries", async () => {
