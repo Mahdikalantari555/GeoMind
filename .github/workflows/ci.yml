@@ -252,27 +252,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.34.9  # matches packageManager in both app manifests
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: apps/studio/pnpm-lock.yaml
+      - uses: oven-sh/setup-bun@v2
 
       - name: Install
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Type check
-        run: pnpm check
+        run: bun run check
 
       - name: Unit tests
-        run: pnpm test
+        run: bun run test
 
       - name: Build (single-file)
-        run: pnpm build
+        run: bun run build
 
   # Full-repo characterisation gate. Pre-existing violations are baselined;
   # the build fails only when a NEW lint/type diagnostic is introduced.
@@ -336,11 +328,12 @@ jobs:
         continue-on-error: true
         run: |
           corepack enable
-          for app in apps/web apps/studio; do
-            echo "::group::pnpm audit — $app"
-            (cd "$app" && corepack pnpm audit --audit-level=high) || echo "::warning::audit findings in $app"
-            echo "::endgroup::"
-          done
+          echo "::group::pnpm audit — apps/web"
+          (cd apps/web && corepack pnpm audit --audit-level=high) || echo "::warning::audit findings in apps/web"
+          echo "::endgroup::"
+          echo "::group::bun audit — apps/studio"
+          (cd apps/studio && bun audit) || echo "::warning::audit findings in apps/studio"
+          echo "::endgroup::"
 
   # Published agent baseline: rerun the frozen protocol and enforce that the
   # published numbers cannot silently rot (change: ship-and-measure-agent).
