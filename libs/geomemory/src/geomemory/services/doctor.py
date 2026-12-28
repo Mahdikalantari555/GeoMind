@@ -162,7 +162,14 @@ def probe_llm_reachability(
     import urllib.error
     import urllib.request
 
-    eff_provider = provider or (settings.llm_provider if settings else "api")
+    eff_provider = provider or (settings.llm_provider if settings else None)
+    if not eff_provider:
+        return {
+            "reachable": False,
+            "latency_ms": None,
+            "error": "No LLM provider configured",
+            "status_code": None,
+        }
     eff_model = model_id or (settings.llm_model_id if settings else "default")
     eff_base_url = (
         api_base_url

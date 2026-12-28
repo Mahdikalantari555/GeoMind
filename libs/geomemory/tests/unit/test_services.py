@@ -74,6 +74,15 @@ class TestDoctorLLMProvider:
         # The secret value must never be reported.
         assert "secret" not in info.values()
 
+    def test_probe_unconfigured_provider(self, monkeypatch):
+        from geomemory.services.doctor import probe_llm_reachability
+
+        monkeypatch.delenv("GEOMEMORY_LLM_API_KEY", raising=False)
+        res = probe_llm_reachability(WorkspaceSettings(name="ws"))
+        assert res["reachable"] is False
+        assert res["error"] == "No LLM provider configured"
+        assert res["status_code"] is None
+
 
 class TestDoctorQdrant:
     def test_client_not_installed(self, monkeypatch):
