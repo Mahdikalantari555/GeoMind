@@ -4,7 +4,7 @@ import copy
 import hashlib
 import inspect
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -173,7 +173,7 @@ class ClassifierStore:
             data = f.read()
             version = hashlib.sha256(data).hexdigest()
 
-        now = datetime.now(UTC).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         crop, region, sub_region = parse_hierarchical_key(key)
         with connect_db(self.db_path) as conn:
             conn.execute(

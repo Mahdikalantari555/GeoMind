@@ -9,7 +9,7 @@ import re
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from geolearn.classifier import OnlineClassifier
@@ -186,6 +186,7 @@ class ModelVersionManager:
 
     @staticmethod
     def _normalize_key(key: tuple[str, ...] | Sequence[str] | str) -> tuple[str, ...]:
+        parts: tuple[str, ...]
         if isinstance(key, (tuple, list)):
             if len(key) >= 3:
                 parts = (str(key[0]), str(key[1]), str(key[2]))
@@ -252,7 +253,7 @@ class ModelVersionManager:
         max_v = max([v.version for v in existing_versions], default=0)
         next_v = max_v + 1
 
-        timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         # Windows forbids ':' in filenames — sanitize for the on-disk
         # artifact only; the DB keeps the canonical ISO timestamp.
         file_stamp = timestamp.replace(":", "-")
@@ -415,7 +416,7 @@ class ModelVersionManager:
                 return False
             target_path = matches[0]
             sha256 = hashlib.sha256(target_path.read_bytes()).hexdigest()
-            target_timestamp = datetime.now(UTC).isoformat()
+            target_timestamp = datetime.now(timezone.utc).isoformat()
             target_n_samples = 0
         else:
             target_path = Path(row[4])
@@ -448,7 +449,7 @@ class ModelVersionManager:
 
         shutil.copy2(target_path, active_pkl)
 
-        now = datetime.now(UTC).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         reason_text = reason or f"Rollback to version {version}"
 
         with connect_db(self.db_path) as conn:
@@ -539,7 +540,7 @@ class ModelVersionManager:
                             break
                     active_pkl.unlink(missing_ok=True)
 
-                now = datetime.now(UTC).isoformat()
+                now = datetime.now(timezone.utc).isoformat()
                 reason_text = reason or f"Revoked feedback {revoked_feedback_id}: deactivated version 1"
 
                 with connect_db(self.db_path) as conn:
