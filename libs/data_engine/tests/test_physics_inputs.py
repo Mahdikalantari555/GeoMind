@@ -108,10 +108,10 @@ def test_dn_to_reflectance_conversion(tmp_path: Path) -> None:
 
 
 def test_shared_qa_and_scl_validity_helpers() -> None:
-    """QA uses dilated=1/cloud=3/shadow=4; SCL masks cloud/shadow classes."""
+    """QA uses dilated=1/cirrus=2/cloud=3/shadow=4; SCL masks cloud/shadow classes."""
     qa = np.array([0, 1 << 1, 1 << 3, 1 << 4, 1 << 2], dtype=np.uint16)
     np.testing.assert_array_equal(
-        CloudMasker.valid_from_qa(qa), np.array([True, False, False, False, True])
+        CloudMasker.valid_from_qa(qa), np.array([True, False, False, False, False])
     )
     scl = np.array([4, 5, 3, 8, 9, 11], dtype=np.uint8)
     np.testing.assert_array_equal(
