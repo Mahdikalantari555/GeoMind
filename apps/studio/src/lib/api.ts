@@ -1,4 +1,18 @@
-import type { AgentTool, Collection, IndexManifest, Playbook, Scene, QAResult, Passage, Provider } from "./types";
+import type {
+  AgentTool,
+  Collection,
+  DoctorCapabilities,
+  EnvOverrides,
+  IndexManifest,
+  LlmDoctorProbe,
+  ModelHubEntry,
+  Playbook,
+  Scene,
+  QAResult,
+  Passage,
+  Provider,
+  WorkspaceSettingsDto,
+} from "./types";
 import { generateScenes, samplePassages } from "./sample";
 
 // Use same-origin requests by default; Vite proxies /api in development.
@@ -50,9 +64,15 @@ async function readJson<T>(response: Response, operation: string): Promise<T> {
     } catch {
       /* keep status-line detail */
     }
-    throw Object.assign(new Error(`${operation} → ${detail}`), { code });
+    throw Object.assign(new Error(`${operation} → ${detail}`), { code, status: response.status });
   }
   return response.json();
+}
+
+async function del<T>(path: string): Promise<T> {
+  requireGateway(`DELETE ${path}`);
+  const response = await fetch(`${API_BASE}/api/v1${path}`, { method: "DELETE" });
+  return readJson<T>(response, `DELETE ${path}`);
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -121,9 +141,15 @@ export async function discoverModels(
 
 /** Workspace settings patch. `llm_api_key` is set in-process only, never persisted. */
 export async function updateWorkspaceSettings(
-  patch: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  return put<Record<string, unknown>>("/workspace/settings", patch);
+  patch: Partial<WorkspaceSettingsDto> & { llm_api_key?: string } & Record<string, unknown>,
+): Promise<WorkspaceSettingsDto & { secrets_configured?: Record<string, boolean> }> {
+  return put<WorkspaceSettingsDto & { secrets_configured?: Record<string, boolean> }>("/workspace/settings", patch);
+}
+
+/** True when a gateway rejection requires an administrator token (HTTP 403). */
+export function isAdminRequiredError(err: unknown): boolean {
+  const e = err as { status?: number; code?: string; message?: string } | null;
+  return e?.status === 403 || e?.code === "admin_required" || /→ 403\b|admin/i.test(String(e?.message ?? ""));
 }
 
 // ---------- Geometry / sensor helpers ----------
@@ -445,12 +471,15 @@ interface HitDto {
   metadata: Record<string, unknown>;
 }
 
-function hitToPassage(hit: HitDto): Passage {
+export function hitToPassage(hit: HitDto): Passage {
   const loc = hit.locator ?? {};
+  const rawName = loc["title"] ?? loc["source"] ?? loc["file"] ?? loc["path"] ?? loc["filename"] ?? loc["asset_id"];
+  const nameStr = typeof rawName === "string" ? rawName.trim() : rawName != null ? String(rawName).trim() : "";
+  const assetName = nameStr.split(/[\\/]/).filter(Boolean).pop() || "segment";
   return {
     id: hit.id,
     assetId: String(loc["asset_id"] ?? ""),
-    assetName: String(loc["title"] ?? loc["source"] ?? loc["asset_id"] ?? "segment"),
+    assetName,
     page: typeof loc["page"] === "number" ? (loc["page"] as number) : undefined,
     text: hit.text,
     score: +Number(hit.score).toFixed(2),
@@ -565,6 +594,53 @@ interface CollectionDto {
 export async function listCollections(): Promise<Collection[]> {
   const rows = await get<CollectionDto[]>("/collections");
   return rows.map((c) => ({ id: c.id, name: c.name, description: c.description ?? undefined, archived: c.archived }));
+}
+
+export async function createCollection(name: string, description = ""): Promise<Collection> {
+  const c = await post<CollectionDto>("/collections", { name, description: description || null });
+  return { id: c.id, name: c.name, description: c.description ?? undefined, archived: c.archived };
+}
+
+export async function archiveCollection(collectionId: string): Promise<{ archived: boolean; id: string }> {
+  return del<{ archived: boolean; id: string }>(`/collections/${encodeURIComponent(collectionId)}`);
+}
+
+export async function buildIndex(spaceId?: string): Promise<{ status: string; space_id: string }> {
+  const qs = spaceId ? `?space_id=${encodeURIComponent(spaceId)}` : "";
+  return post<{ status: string; space_id: string }>(`/index/build${qs}`, {});
+}
+
+export async function rebuildIndex(spaceId?: string): Promise<{ status: string; space_id: string }> {
+  const qs = spaceId ? `?space_id=${encodeURIComponent(spaceId)}` : "";
+  return post<{ status: string; space_id: string }>(`/index/rebuild${qs}`, {});
+}
+
+export type DownloadModelResult =
+  | { status: "already_downloaded"; id: string; path: string | null }
+  | { job_id: string; model_name: string; backend: string };
+
+export async function listModels(signal?: AbortSignal): Promise<ModelHubEntry[]> {
+  return get<ModelHubEntry[]>("/models", signal);
+}
+
+export async function downloadModel(modelName: string, backend: string): Promise<DownloadModelResult> {
+  return post<DownloadModelResult>("/models/download", { model_name: modelName, backend });
+}
+
+export async function downloadVisionModel(): Promise<{ job_id: string }> {
+  return post<{ job_id: string }>("/models/vision/download", {});
+}
+
+export async function getEnvOverrides(
+  signal?: AbortSignal,
+): Promise<Record<keyof EnvOverrides, string | null>> {
+  return get<Record<keyof EnvOverrides, string | null>>("/environment/overrides", signal);
+}
+
+export async function setEnvOverrides(
+  env: EnvOverrides,
+): Promise<{ applied: Record<string, string | null>; ignored: string[] }> {
+  return post<{ applied: Record<string, string | null>; ignored: string[] }>("/environment/overrides", { env });
 }
 
 export async function getIndexManifest(): Promise<IndexManifest> {
@@ -720,9 +796,7 @@ export async function createRoiRemote(roi: { name: string; kind: "bbox" | "polyg
 }
 
 export async function deleteRoiRemote(id: string): Promise<void> {
-  requireGateway("DELETE /rois");
-  const r = await fetch(`${API_BASE}/api/v1/rois/${encodeURIComponent(id)}`, { method: "DELETE" });
-  if (!r.ok) throw new Error(`DELETE /rois/${id} → ${r.status} ${r.statusText}`);
+  await del<unknown>(`/rois/${encodeURIComponent(id)}`);
 }
 
 // ---------- Health / agent ----------
@@ -755,22 +829,29 @@ export interface DoctorSnapshot {
   ok: boolean;
   checks: Record<string, boolean | string | null>;
   details: string[];
+  capabilities?: DoctorCapabilities;
+  llm?: LlmDoctorProbe;
+}
+
+export async function probeLlmDoctor(test = false, signal?: AbortSignal): Promise<LlmDoctorProbe> {
+  return get<LlmDoctorProbe>(`/doctor/llm${test ? "?test=true" : ""}`, signal);
 }
 
 export async function getDoctor(signal?: AbortSignal): Promise<DoctorSnapshot> {
   const r = await get<{
     workspace_open?: { ok?: boolean; checks?: Record<string, boolean | string | null> };
     diagnostics?: {
-      llm?: { ok?: boolean; provider?: string; model_id?: string };
+      llm?: LlmDoctorProbe;
       vision?: { model_available?: boolean };
       embedding?: { model_available?: boolean; active_backend?: string | null };
       sqlite_vec?: { loadable?: boolean };
     };
+    capabilities?: DoctorCapabilities;
   }>("/doctor", signal);
   const checks: Record<string, boolean | string | null> = { ...(r.workspace_open?.checks ?? {}) };
   const details: string[] = [];
   if (r.diagnostics?.llm) {
-    checks.llm = r.diagnostics.llm.ok ?? false;
+    checks.llm = r.diagnostics.llm.ok ?? null;
     if (r.diagnostics.llm.provider) details.push(`llm=${r.diagnostics.llm.provider}`);
   }
   if (r.diagnostics?.embedding) {
@@ -780,7 +861,7 @@ export async function getDoctor(signal?: AbortSignal): Promise<DoctorSnapshot> {
   if (r.diagnostics?.vision) checks.vision = r.diagnostics.vision.model_available ?? false;
   if (r.diagnostics?.sqlite_vec) checks.sqlite_vec = r.diagnostics.sqlite_vec.loadable ?? false;
   const ok = Object.values(checks).every((v) => v === true);
-  return { ok, checks, details };
+  return { ok, checks, details, capabilities: r.capabilities, llm: r.diagnostics?.llm };
 }
 
 /** Measured workspace storage/counts from GET /workspace/stats. */
@@ -819,6 +900,7 @@ export interface WorkspaceInfo {
   status: "open" | "closed";
   path: string | null;
   name: string | null;
+  settings?: WorkspaceSettingsDto | null;
 }
 
 export interface WorkspaceSuggestion {
@@ -831,26 +913,31 @@ export function isWorkspaceRequiredError(err: unknown): boolean {
   return (err as { code?: string } | null)?.code === "workspace_not_open";
 }
 
-export async function getWorkspace(): Promise<WorkspaceInfo> {
-  const r = await get<{ status: string; path: string | null; settings?: { name?: string } | null }>("/workspace");
-  return { status: r.status === "open" ? "open" : "closed", path: r.path, name: r.settings?.name ?? null };
+function toWorkspaceInfo(r: { status: string; path: string | null; settings?: WorkspaceSettingsDto | null }): WorkspaceInfo {
+  return {
+    status: r.status === "open" ? "open" : "closed",
+    path: r.path,
+    name: r.settings?.name ?? null,
+    settings: r.settings ?? null,
+  };
 }
 
-export async function fetchWorkspaceSuggestions(): Promise<WorkspaceSuggestion[]> {
-  const r = await get<{ suggestions?: { path: string; name?: string }[] }>("/workspace/suggestions");
+export async function getWorkspace(signal?: AbortSignal): Promise<WorkspaceInfo> {
+  const r = await get<{ status: string; path: string | null; settings?: WorkspaceSettingsDto | null }>("/workspace", signal);
+  return toWorkspaceInfo(r);
+}
+
+export async function fetchWorkspaceSuggestions(signal?: AbortSignal): Promise<WorkspaceSuggestion[]> {
+  const r = await get<{ suggestions?: { path: string; name?: string }[] }>("/workspace/suggestions", signal);
   return (r.suggestions ?? []).map((s) => ({ path: s.path, name: s.name || s.path.split(/[\\/]/).pop() || s.path }));
 }
 
-function toWorkspaceInfo(r: { status: string; path: string | null; settings?: { name?: string } | null }): WorkspaceInfo {
-  return { status: r.status === "open" ? "open" : "closed", path: r.path, name: r.settings?.name ?? null };
-}
-
 export async function createWorkspace(name: string, path = ""): Promise<WorkspaceInfo> {
-  return toWorkspaceInfo(await post<{ status: string; path: string | null; settings?: { name?: string } | null }>("/workspace/create", { name, path }));
+  return toWorkspaceInfo(await post<{ status: string; path: string | null; settings?: WorkspaceSettingsDto | null }>("/workspace/create", { name, path }));
 }
 
 export async function openWorkspace(path: string): Promise<WorkspaceInfo> {
-  return toWorkspaceInfo(await post<{ status: string; path: string | null; settings?: { name?: string } | null }>("/workspace/open", { path }));
+  return toWorkspaceInfo(await post<{ status: string; path: string | null; settings?: WorkspaceSettingsDto | null }>("/workspace/open", { path }));
 }
 
 export function closeWorkspace(): Promise<{ status: string }> {

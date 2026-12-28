@@ -82,6 +82,7 @@ export function CommandPalette() {
           <Search className="h-4 w-4 text-muted" />
           <input
             autoFocus
+            aria-label={s.t("search")}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -91,7 +92,7 @@ export function CommandPalette() {
               if (e.key === "Enter") run(idx);
             }}
             placeholder={s.t("search")}
-            className="h-11 flex-1 bg-transparent text-[14px] outline-none"
+            className="h-11 flex-1 rounded bg-transparent text-[14px] focus-visible:outline-2 focus-visible:outline-brand"
           />
           <kbd className="rounded border border-line px-1 font-mono text-[10px] text-muted">esc</kbd>
         </div>
@@ -106,7 +107,7 @@ export function CommandPalette() {
               >
                 <it.icon className="h-4 w-4 shrink-0 text-muted" />
                 <span className="flex-1 truncate">{it.label}</span>
-                <span className="text-[10.5px] uppercase tracking-wide text-muted">{it.group}</span>
+                <span className="text-[11px] text-muted">{it.group}</span>
                 {i === idx && <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />}
               </button>
             </li>

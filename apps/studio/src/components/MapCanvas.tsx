@@ -128,10 +128,11 @@ function roiFeature(r: ROI, active: boolean): Feature<Polygon> {
 function buildStyle(b: Basemap): StyleSpecification {
   // No third-party request is required to render the map: offline/demo mode
   // uses a blank tile while the background layer still provides context.
-  const tiles = isDemo() || !isGatewayUp() ? [BLANK_TILE] : [basemapTileUrl(b)];
+  const offline = isDemo() || !isGatewayUp();
+  const tiles = offline ? [BLANK_TILE] : [basemapTileUrl(b)];
   return {
     version: 8,
-    glyphs: mapGlyphsUrl(),
+    ...(offline ? {} : { glyphs: mapGlyphsUrl() }),
     sources: { base: { type: "raster", tiles, tileSize: 256, attribution: BASEMAPS[b].attribution, maxzoom: BASEMAPS[b].maxzoom } },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": b === "satellite" ? "#1b2a26" : "#e9ece9" } },
@@ -153,6 +154,7 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
   const s = useStore();
   const el = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
+  const styleLoadedRef = useRef(false);
   const [ready, setReady] = useState(0);
   const drawRef = useRef({ frozen, drawMode, draft, setDraft, onFinish });
   drawRef.current = { frozen, drawMode, draft, setDraft, onFinish };
@@ -169,8 +171,14 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
     mapRef.current = map;
     if (import.meta.env.DEV) (window as unknown as { __geoMap?: MLMap }).__geoMap = map;
-    map.on("load", () => setReady((n) => n + 1));
-    map.on("style.load", () => setReady((n) => n + 1));
+    map.on("load", () => {
+      styleLoadedRef.current = true;
+      setReady((n) => n + 1);
+    });
+    map.on("style.load", () => {
+      styleLoadedRef.current = true;
+      setReady((n) => n + 1);
+    });
     map.on("error", (e) => {
       if ((e as { sourceId?: string }).sourceId === "base") setTileErr(true);
     });
@@ -222,6 +230,7 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
     const key = `${s.basemap}#${retry}#${s.online}`;
     if (key === styleKey.current) return;
     styleKey.current = key;
+    styleLoadedRef.current = false;
     setTileErr(false);
     map.setStyle(buildStyle(s.basemap), { diff: false });
   }, [s.basemap, retry, s.online]);
@@ -249,12 +258,25 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (!map.isStyleLoaded()) {
-      // style.load can fire before isStyleLoaded() settles; without this retry
-      // the effect silently skips and every overlay (ROIs, parcels, draft) is
-      // never created until some unrelated store change happens to re-run it.
-      map.once("style.load", () => setReady((n) => n + 1));
-      return;
+    const roiFC: FeatureCollection = {
+      type: "FeatureCollection",
+      features: s.rois.map((r) => roiFeature(r, r.id === s.activeRoiId)),
+    };
+    const existingRois = map.getSource("rois") as maplibregl.GeoJSONSource | undefined;
+    if (existingRois) existingRois.setData(roiFC);
+
+    const style = map.getStyle();
+    if (!style || (!styleLoadedRef.current && !map.isStyleLoaded())) {
+      // MapLibre's isStyleLoaded() stays false while remote tiles or glyphs are
+      // in flight; listen to both style.load and idle so overlays (including
+      // ROIs) always mount once the style settles, and clean up on re-run.
+      const bump = () => setReady((n) => n + 1);
+      map.once("style.load", bump);
+      map.once("idle", bump);
+      return () => {
+        map.off("style.load", bump);
+        map.off("idle", bump);
+      };
     }
     const ensureSrc = (id: string, spec: maplibregl.SourceSpecification) => {
       if (!map.getSource(id)) map.addSource(id, spec);
@@ -319,14 +341,16 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
     map.setPaintProperty("basins-line", "line-opacity", basins?.opacity ?? 1);
     // ROIs
     const roiVisible = s.layers.find((l) => l.group === "rois")?.visible ?? true;
-    const fc: FeatureCollection = { type: "FeatureCollection", features: s.rois.map((r) => roiFeature(r, r.id === s.activeRoiId)) };
-    ensureSrc("rois", { type: "geojson", data: fc });
-    (map.getSource("rois") as maplibregl.GeoJSONSource).setData(fc);
+    ensureSrc("rois", { type: "geojson", data: roiFC });
+    (map.getSource("rois") as maplibregl.GeoJSONSource).setData(roiFC);
     if (!map.getLayer("rois-fill")) map.addLayer({ id: "rois-fill", type: "fill", source: "rois", paint: { "fill-color": "#f59e0b", "fill-opacity": ["case", ["get", "active"], 0.18, 0.06] } });
     if (!map.getLayer("rois-line")) map.addLayer({ id: "rois-line", type: "line", source: "rois", paint: { "line-color": ["case", ["get", "active"], "#f59e0b", "#fcd34d"], "line-width": ["case", ["get", "active"], 2.5, 1.5] } });
-    if (!map.getLayer("rois-label"))
+    // Only attach symbol labels when the style actually declares a gateway glyphs URL.
+    if (style.glyphs && !map.getLayer("rois-label"))
       map.addLayer({ id: "rois-label", type: "symbol", source: "rois", layout: { "text-field": ["get", "name"], "text-size": 11, "text-font": ["Noto Sans Regular"], "text-anchor": "top" }, paint: { "text-color": "#fff", "text-halo-color": "#103833", "text-halo-width": 1.2 } });
-    ["rois-fill", "rois-line", "rois-label"].forEach((id) => map.setLayoutProperty(id, "visibility", roiVisible ? "visible" : "none"));
+    ["rois-fill", "rois-line", "rois-label"].forEach((id) => {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", roiVisible ? "visible" : "none");
+    });
     // draft
     ensureSrc("draft", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     if (!map.getLayer("draft-fill")) map.addLayer({ id: "draft-fill", type: "fill", source: "draft", paint: { "fill-color": "#38bdf8", "fill-opacity": 0.15 } });

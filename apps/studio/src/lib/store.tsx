@@ -1,24 +1,43 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Passage, Asset, ChatMessage, Collection, IndexManifest, Job, MapLayer, ModelVersion, ReviewItem, ROI, Settings, View } from "./types";
+import type {
+  Passage,
+  Asset,
+  ChatMessage,
+  Collection,
+  IndexManifest,
+  Job,
+  MapLayer,
+  ModelVersion,
+  ReviewItem,
+  ROI,
+  Settings,
+  View,
+  WorkspaceSettingsDto,
+} from "./types";
 import { dict, makeFormatters, type Lang, type TKey } from "./i18n";
 import { sampleAssets, sampleJobs, sampleLayers, sampleReview, sampleROIs, sampleVersions } from "./sample";
 import {
-  API_BASE,
   DEMO_MODE,
+  closeWorkspace,
   createRoiRemote,
+  createWorkspace,
   deleteRoiRemote,
+  fetchWorkspaceSuggestions,
   gatewayConfigured,
   getHealth,
   getIndexManifest,
+  getWorkspace,
   ingestFile,
   ingestedRasterTileUrl,
   inspectAsset,
   isTerminalJob,
+  isWorkspaceRequiredError,
   listAssets,
   listCandidates,
   listCollections,
   listModelVersions,
   listRois,
+  openWorkspace,
   probeGateway,
   recordFeedback,
   requestTrain,
@@ -26,9 +45,6 @@ import {
   rollbackModel,
   subscribeJob,
   subscribeWorkspaceChanges,
-  createWorkspace,
-  isWorkspaceRequiredError,
-  openWorkspace,
   updateWorkspaceSettings,
 } from "./api";
 
@@ -65,6 +81,7 @@ interface Store {
   setWizardOpen: (b: boolean) => void;
   createWorkspaceAction: (name: string, path?: string) => Promise<void>;
   openWorkspaceAction: (path: string) => Promise<void>;
+  closeWorkspaceAction: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
 
   rois: ROI[];
@@ -95,7 +112,7 @@ interface Store {
   collections: Collection[];
   indexManifest: IndexManifest | null;
   llmReady: boolean | null;
-  refreshLive: () => Promise<void>;
+  refreshLive: (forceWorkspaceOpen?: boolean) => Promise<void>;
 
   review: ReviewItem[];
   reviewAction: (id: string, status: ReviewItem["status"], correction?: string, note?: string) => void;
@@ -164,7 +181,20 @@ function currentView(): View {
   return ['acquire','resources','knowledge','training','ops','settings'].includes(route) ? route as View : 'map';
 }
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const hasExplicitLangRef = useRef<boolean>((() => {
+    try {
+      const stored = localStorage.getItem("gm.lang");
+      return stored === "en" || stored === "fa";
+    } catch {
+      return false;
+    }
+  })());
   const [lang, setLangState] = useState<Lang>(() => {try {return localStorage.getItem("gm.lang") === "fa" ? "fa" : "en";} catch {return "en";}});
+  const setLang = useCallback((l: Lang) => {
+    hasExplicitLangRef.current = true;
+    try { localStorage.setItem("gm.lang", l); } catch { /* preferences remain in memory */ }
+    setLangState(l);
+  }, []);
   const [view, setView] = useState<View>(currentView);
   const [railOpen, setRailOpen] = useState(() => window.innerWidth >= 768);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -209,7 +239,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    try {localStorage.setItem("gm.lang", lang);} catch { /* preferences remain in memory */ }
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
   }, [lang]);
@@ -234,39 +263,89 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [workspaceStatus, setWorkspaceStatus] = useState<"open" | "closed" | "unknown">(DEMO_MODE ? "open" : "unknown");
   const [wizardManual, setWizardManual] = useState(false);
 
+  const clearWorkspaceState = useCallback(() => {
+    setCollections([]);
+    setIndexManifest(null);
+    setAssets([]);
+    setReview([]);
+    setVersions([]);
+    setRois([]);
+    setActiveRoi(null);
+    setLayers([]);
+  }, []);
+
+  const hydrateWorkspaceSettings = useCallback((w: WorkspaceSettingsDto | null | undefined) => {
+    setSettings((v) =>
+      w
+        ? {
+            ...v,
+            llmModel: w.llm_model_id ?? "",
+            llmUrl:
+              w.llm_provider === "api" || w.llm_provider === "custom"
+                ? (w.llm_api_base_url ?? "")
+                : (w.model_path ?? ""),
+            groundingThreshold:
+              typeof w.grounding_threshold === "number" ? w.grounding_threshold : v.groundingThreshold,
+            classifierThreshold:
+              typeof w.classifier_threshold === "number" ? w.classifier_threshold : v.classifierThreshold,
+            workspaceName: w.name,
+            workspaceLanguage: w.language ?? null,
+            offline: w.offline,
+            batchSize: w.batch_size,
+            threadCount: w.thread_count,
+            llmProvider: w.llm_provider ?? null,
+            llmApiKeyEnv: w.llm_api_key_env,
+            llmContextWindow: w.llm_context_window,
+            embeddingProvider: w.embedding_provider ?? null,
+            embeddingBackend: w.embedding_backend,
+            onnxModelName: w.onnx_model_name,
+            stModelName: w.st_model_name,
+            visionPath: w.vision_path ?? null,
+            vectorBackend: w.vector_backend,
+            pdfParser: w.pdf_parser,
+          }
+        : {
+            ...v,
+            llmModel: "",
+            llmUrl: "",
+            workspaceName: undefined,
+            workspaceLanguage: undefined,
+            offline: undefined,
+            batchSize: undefined,
+            threadCount: undefined,
+            llmProvider: undefined,
+            llmApiKeyEnv: undefined,
+            llmContextWindow: undefined,
+            embeddingProvider: undefined,
+            embeddingBackend: undefined,
+            onnxModelName: undefined,
+            stModelName: undefined,
+            visionPath: undefined,
+            vectorBackend: undefined,
+            pdfParser: undefined,
+          },
+    );
+    if (w?.language === "en" || w?.language === "fa") {
+      if (!hasExplicitLangRef.current) setLangState(w.language);
+    }
+  }, []);
+
   /** Re-read workspace state (status/path/settings) and the suggestion list. */
   const refreshWorkspace = useCallback(async () => {
     if (!online || DEMO_MODE) return;
-    const ctrl = new AbortController();
     try {
-      const r = await fetch(`${API_BASE}/api/v1/workspace`, { signal: ctrl.signal });
-      if (r.ok) {
-        const { settings: w, path } = (await r.json()) as { settings?: Record<string, string> | null; path?: string };
-        if (!ctrl.signal.aborted) {
-          setWorkspace(path || "");
-          setWorkspaceStatus(path ? "open" : "closed");
-          setSettings(v => w
-            ? {
-                ...v,
-                llmModel: w.llm_model_id ?? "",
-                llmUrl: w.llm_provider === "api" ? w.llm_api_base_url || "Kilo API" : w.model_path ? "Local GGUF" : "",
-                // Hydrate persisted thresholds so a reload never silently
-                // restores defaults (G-035).
-                groundingThreshold: typeof w.grounding_threshold === "number" ? w.grounding_threshold : v.groundingThreshold,
-                classifierThreshold: typeof w.classifier_threshold === "number" ? w.classifier_threshold : v.classifierThreshold,
-              }
-            : { ...v, llmModel: "", llmUrl: "" });
-        }
-      }
+      const info = await getWorkspace();
+      const open = info.status === "open" && Boolean(info.path);
+      setWorkspace(open ? info.path || "" : "");
+      setWorkspaceStatus(open ? "open" : "closed");
+      hydrateWorkspaceSettings(open ? info.settings ?? null : null);
+      if (!open) clearWorkspaceState();
     } catch { /* keep previous state */ }
     try {
-      const r = await fetch(`${API_BASE}/api/v1/workspace/suggestions`, { signal: ctrl.signal });
-      if (r.ok) {
-        const list = (await r.json()) as { suggestions?: { path: string }[] };
-        if (!ctrl.signal.aborted) setSuggestions((list.suggestions ?? []).map((v) => v.path));
-      }
+      const list = await fetchWorkspaceSuggestions();
+      setSuggestions(list.map((v) => v.path));
     } catch { /* keep previous state */ }
-  }, [online]);
+  }, [online, hydrateWorkspaceSettings, clearWorkspaceState]);
 
   useEffect(() => { void refreshWorkspace(); }, [online, refreshWorkspace]);
 
@@ -275,39 +354,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!online || DEMO_MODE) return;
     return subscribeWorkspaceChanges((status) => {
       setWorkspaceStatus(status);
-      if (status === "closed") setWorkspace("");
+      if (status === "closed") {
+        setWorkspace("");
+        clearWorkspaceState();
+      }
       void refreshWorkspace();
     });
-  }, [online, refreshWorkspace]);
+  }, [online, refreshWorkspace, clearWorkspaceState]);
 
   /** Pull live gateway state (collections, assets, index, review, versions, ROIs). */
   const refreshSeq = useRef(0);
-  const refreshLive = useCallback(async () => {
+  const refreshLive = useCallback(async (forceWorkspaceOpen = false) => {
     if (!online) return;
     // A newer refresh supersedes this one: discard its responses so an older
     // slow request cannot overwrite fresh state (CORRECT-06).
     const seq = ++refreshSeq.current;
     const alive = () => refreshSeq.current === seq;
-    // Each fetch is awaited (callers may depend on ordering), but a stale
-    // response never commits state.
-    try { const value = await listCollections(); if (alive()) setCollections(value); } catch { /* keep previous */ }
-    try { const value = await getIndexManifest(); if (alive()) setIndexManifest(value); } catch { /* keep previous */ }
-    try { const value = await listAssets(); if (alive()) setAssets(value); } catch { /* keep previous */ }
-    try { const value = await listCandidates(); if (alive()) setReview(value); } catch { /* keep previous */ }
-    try { const value = await listModelVersions(); if (alive()) setVersions(value); } catch { /* keep previous */ }
-    try {
-      const value = await listRois();
-      if (alive()) {
-        setRois(value);
-        setActiveRoi((cur) => (cur && value.some((r) => r.id === cur) ? cur : value[0]?.id ?? null));
-      }
-    } catch { /* keep previous */ }
+    if (forceWorkspaceOpen || workspaceStatus === "open") {
+      try { const value = await listCollections(); if (alive()) setCollections(value); } catch { /* keep previous */ }
+      try { const value = await getIndexManifest(); if (alive()) setIndexManifest(value); } catch { /* keep previous */ }
+      try { const value = await listAssets(); if (alive()) setAssets(value); } catch { /* keep previous */ }
+      try { const value = await listCandidates(); if (alive()) setReview(value); } catch { /* keep previous */ }
+      try { const value = await listModelVersions(); if (alive()) setVersions(value); } catch { /* keep previous */ }
+      try {
+        const value = await listRois();
+        if (alive()) {
+          setRois(value);
+          setActiveRoi((cur) => (cur && value.some((r) => r.id === cur) ? cur : value[0]?.id ?? null));
+        }
+      } catch { /* keep previous */ }
+    } else {
+      clearWorkspaceState();
+    }
     try { const value = await getHealth(); if (alive()) setLlmReady(value.llmKeyConfigured); } catch { /* keep previous */ }
-  }, [online]);
+  }, [online, workspaceStatus, clearWorkspaceState]);
 
   useEffect(() => {
     if (online) void refreshLive();
-  }, [online, refreshLive]);
+  }, [online, workspaceStatus, refreshLive]);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
     const id = Date.now() + Math.random();
@@ -320,7 +404,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const afterWorkspaceSwitch = async () => {
     await refreshWorkspace();
-    await refreshLive();
+    await refreshLive(true);
     setWizardManual(false);
     toast(t("workspaceReady"), "ok");
   };
@@ -331,6 +415,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const openWorkspaceAction: Store["openWorkspaceAction"] = async (path: string) => {
     await openWorkspace(path);
     await afterWorkspaceSwitch();
+  };
+  const closeWorkspaceAction: Store["closeWorkspaceAction"] = async () => {
+    await closeWorkspace();
+    setWorkspace("");
+    setWorkspaceStatus("closed");
+    hydrateWorkspaceSettings(null);
+    clearWorkspaceState();
+    setWizardManual(false);
+    toast(t("workspaceClosed"), "info");
   };
 
   const patchJob = (id: string, p: Partial<Job> | ((j: Job) => Partial<Job>)) =>
@@ -494,17 +587,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 live: true,
               };
               setAssets((current) => [asset, ...current.filter((a) => a.id !== assetId)]);
-              toast(`${t("registered")}: ${asset.name}`, "ok");
-              try {
-                if (type === "tif") {
-                  const tileUrl = await ingestedRasterTileUrl(asset.sha256);
-                  if (tileUrl) addLayer({ id: `asset-${assetId}`, group: "scenes", kind: "raster", name: asset.name, visible: true, opacity: 0.8, tileUrl });
-                } else if (type === "geojson") {
-                  const geojson = JSON.parse(await file.text()) as GeoJSON.GeoJSON;
-                  addLayer({ id: `asset-${assetId}`, group: "vectors", kind: "vector", name: asset.name, visible: true, opacity: 0.8, color: "#a8650b", geojson });
+              const isSpatial = /\.(tiff?|geojson)$/i.test(file.name);
+              toast(`${t(isSpatial ? "registered" : "ingestedAsset")}: ${asset.name}`, "ok");
+              if (isSpatial) {
+                try {
+                  if (/\.tiff?$/i.test(file.name)) {
+                    const tileUrl = await ingestedRasterTileUrl(asset.sha256);
+                    if (tileUrl) addLayer({ id: `asset-${assetId}`, group: "scenes", kind: "raster", name: asset.name, visible: true, opacity: 0.8, tileUrl });
+                  } else if (/\.geojson$/i.test(file.name)) {
+                    const geojson = JSON.parse(await file.text()) as GeoJSON.GeoJSON;
+                    addLayer({ id: `asset-${assetId}`, group: "vectors", kind: "vector", name: asset.name, visible: true, opacity: 0.8, color: "#a8650b", geojson });
+                  }
+                } catch {
+                  toast(`${t("ingestPreviewUnavailable")}: ${asset.name}`, "warn");
                 }
-              } catch {
-                toast(`${t("ingestPreviewUnavailable")}: ${asset.name}`, "warn");
               }
             },
           });
@@ -656,7 +752,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value: Store = {
     lang,
-    setLang: setLangState,
+    setLang,
     t,
     fmt,
     dir: lang === "fa" ? "rtl" : "ltr",
@@ -670,11 +766,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     updateSettings,
     online,
     workspace,
-    setWorkspace: async path => {
-      if (!online || !path || path===workspace) return;
-      try {const r=await fetch(`${API_BASE}/api/v1/workspace/open`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})});
-        if (!r.ok) throw Error(`Open workspace: HTTP ${r.status}`); location.reload();
-      } catch(e){toast(String(e),'bad');}
+    setWorkspace: async (path) => {
+      if (!online || !path || path === workspace) return;
+      try {
+        await openWorkspace(path);
+        await afterWorkspaceSwitch();
+      } catch (e) {
+        toast(String(e), "bad");
+      }
     },
     workspaces,
     workspaceStatus,
@@ -682,6 +781,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setWizardOpen: setWizardManual,
     createWorkspaceAction,
     openWorkspaceAction,
+    closeWorkspaceAction,
     refreshWorkspace,
     rois,
     activeRoiId,

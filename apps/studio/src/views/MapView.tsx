@@ -59,10 +59,10 @@ export function MapView() {
       {/* Layer tree */}
       <aside className="flex w-72 shrink-0 flex-col border-e border-line bg-surface">
         <div className="flex items-center justify-between border-b border-line px-3 py-2">
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-muted">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
             <Layers className="h-3.5 w-3.5" /> {s.t("layers")}
           </div>
-          <select value={s.basemap} onChange={(e) => s.setBasemap(e.target.value as Basemap)} className="h-6 rounded border border-line bg-canvas px-1 text-[11px]">
+          <select aria-label={s.t("basemap")} value={s.basemap} onChange={(e) => s.setBasemap(e.target.value as Basemap)} className="h-6 rounded border border-line bg-canvas px-1 text-[11px]">
             <option value="satellite">{s.t("satellite")}</option>
             <option value="topo">{s.t("topo")}</option>
             <option value="gray">{s.t("gray")}</option>
@@ -157,7 +157,7 @@ export function MapView() {
 
         {/* Draw ROI tool */}
         <div className="border-t border-line bg-canvas/60 p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wide text-muted">
+          <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold text-muted">
             <Pentagon className="h-3.5 w-3.5" /> {s.t("drawRoi")}
           </div>
           {!finished ? (

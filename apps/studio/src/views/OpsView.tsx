@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import { Ban, HardDrive, HeartPulse, RotateCw, Terminal } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Ban, HardDrive, HeartPulse, RefreshCw, RotateCw, Server, Terminal } from "lucide-react";
 import { useStore } from "@/lib/store";
-import { getDoctor, getWorkspaceStats, type DoctorSnapshot, type WorkspaceStats } from "@/lib/api";
-import { Button, Card, Mono, PageHeader, Progress, StatusBadge, Badge } from "@/components/ui";
+import {
+  getDoctor,
+  getWorkspaceStats,
+  isAdminRequiredError,
+  probeLlmDoctor,
+  type DoctorSnapshot,
+  type WorkspaceStats,
+} from "@/lib/api";
+import { Badge, Button, Card, Mono, PageHeader, Progress, StatusBadge } from "@/components/ui";
 import { cn } from "@/utils/cn";
-import type { JobStatus } from "@/lib/types";
+import type { JobStatus, LlmDoctorProbe } from "@/lib/types";
 
 const FILTERS: (JobStatus | "all")[] = ["all", "running", "queued", "complete", "failed", "cancelled"];
 
@@ -15,26 +22,72 @@ export function OpsView() {
   const logRef = useRef<HTMLDivElement>(null);
   const jobs = s.jobs.filter((j) => filter === "all" || j.status === filter);
   const selected = jobs.find((j) => j.id === sel) ?? jobs[0];
-  const allLogs = selected ? selected.logs : [];
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
-  }, [allLogs.length]);
 
-  // Measured diagnostics from the gateway — never fabricate ok:false rows
-  // (audit F-100). Unknown values are reported as "not instrumented".
+  const fallbackLogs = selected
+    ? [
+        `[status] ${selected.status} (${selected.progress}%)`,
+        ...selected.steps.map((st) => `[stage] ${st.label}: ${st.done ? "done" : "pending"}`),
+      ]
+    : [];
+  const logLines = selected && selected.logs.length > 0 ? selected.logs : fallbackLogs;
+
+  useEffect(() => {
+    if (typeof logRef.current?.scrollTo === "function") {
+      logRef.current.scrollTo({ top: logRef.current.scrollHeight });
+    }
+  }, [logLines.length]);
+
   const [doctor, setDoctor] = useState<DoctorSnapshot | null>(null);
   const [stats, setStats] = useState<WorkspaceStats | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
-  useEffect(() => {
-    if (!s.online) { setDoctor(null); setStats(null); return; }
-    const ctrl = new AbortController();
+  const [diagError, setDiagError] = useState("");
+  const [llmProbe, setLlmProbe] = useState<LlmDoctorProbe | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [probeError, setProbeError] = useState("");
+
+  const runDiagnostics = useCallback(async (signal?: AbortSignal) => {
+    if (!s.online) {
+      setDoctor(null);
+      setStats(null);
+      setDiagError("");
+      return;
+    }
     setDiagLoading(true);
-    void Promise.all([getDoctor(ctrl.signal), getWorkspaceStats(ctrl.signal)])
-      .then(([d, st]) => { setDoctor(d); setStats(st); })
-      .catch(() => { /* keep explicit not-instrumented state */ })
-      .finally(() => { if (!ctrl.signal.aborted) setDiagLoading(false); });
+    setDiagError("");
+    try {
+      const [d, st] = await Promise.all([getDoctor(signal), getWorkspaceStats(signal)]);
+      if (!signal?.aborted) {
+        setDoctor(d);
+        setStats(st);
+      }
+    } catch (err) {
+      if (!signal?.aborted && (err as Error)?.name !== "AbortError") {
+        setDiagError(isAdminRequiredError(err) ? s.t("adminTokenRequired") : err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (!signal?.aborted) setDiagLoading(false);
+    }
+  }, [s.online, s.t]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void runDiagnostics(ctrl.signal);
     return () => ctrl.abort();
-  }, [s.online]);
+  }, [runDiagnostics]);
+
+  const testLlm = async () => {
+    setProbing(true);
+    setProbeError("");
+    try {
+      const res = await probeLlmDoctor(true);
+      setLlmProbe(res);
+    } catch (err) {
+      setLlmProbe(null);
+      setProbeError(isAdminRequiredError(err) ? s.t("adminTokenRequired") : err instanceof Error ? err.message : String(err));
+    } finally {
+      setProbing(false);
+    }
+  };
 
   const tri = (value: boolean | string | null | undefined) =>
     value === undefined ? null : value === true ? true : value === false ? false : null;
@@ -49,8 +102,8 @@ export function OpsView() {
     },
     {
       name: s.t("healthLlm"),
-      ok: tri(doctor?.checks.llm),
-      detail: doctor?.details.find((d) => d.startsWith("llm=")) ?? s.t("healthNotInstrumented"),
+      ok: tri(llmProbe?.reachable ?? doctor?.checks.llm),
+      detail: doctor?.details.find((d) => d.startsWith("llm=")) ?? statusText(tri(doctor?.checks.llm)),
     },
     {
       name: s.t("healthTextEmbedding"),
@@ -59,7 +112,6 @@ export function OpsView() {
     },
     { name: s.t("healthVision"), ok: tri(doctor?.checks.vision), detail: statusText(tri(doctor?.checks.vision)) },
     { name: s.t("healthSqliteVec"), ok: tri(doctor?.checks.sqlite_vec), detail: statusText(tri(doctor?.checks.sqlite_vec)) },
-    // The gateway exposes no worker-pool probe; say so instead of faking a row.
     { name: s.t("healthWorkerPool"), ok: null, detail: s.t("healthNotInstrumented") },
   ];
 
@@ -71,7 +123,55 @@ export function OpsView() {
 
   return (
     <div className="scroll-thin h-full overflow-y-auto p-5">
-      <PageHeader title={s.t("nav_ops")} subtitle={s.t("opsSubtitle")} />
+      <PageHeader
+        title={s.t("nav_ops")}
+        subtitle={s.t("opsSubtitle")}
+        actions={
+          <>
+            <Button size="sm" disabled={!s.online || diagLoading} onClick={() => void runDiagnostics()}>
+              <RefreshCw className={cn("h-3.5 w-3.5", diagLoading && "animate-spin")} /> {s.t("rerunDiagnostics")}
+            </Button>
+            <Button size="sm" variant="primary" disabled={!s.online || probing} onClick={() => void testLlm()}>
+              <Server className={cn("h-3.5 w-3.5", probing && "animate-spin")} /> {s.t("testLlmConnection")}
+            </Button>
+          </>
+        }
+      />
+
+      {diagError && (
+        <div role="alert" className="mb-4 rounded-md border border-bad/30 bg-bad-50 px-3 py-2 text-[12px] text-bad">
+          {diagError}
+        </div>
+      )}
+
+      {(llmProbe || probeError) && (
+        <Card className="mb-4" title={s.t("testLlmConnection")}>
+          <div className="flex flex-wrap items-center gap-3 p-3 text-[12px]">
+            {probeError ? (
+              <span role="alert" className="text-bad">{probeError}</span>
+            ) : llmProbe ? (
+              <>
+                <Badge tone={llmProbe.reachable ? "ok" : "bad"}>
+                  {s.t(llmProbe.reachable ? "llmReachable" : "llmUnreachable")}
+                </Badge>
+                {llmProbe.model_id && <Mono>{llmProbe.model_id}</Mono>}
+                {typeof llmProbe.latency_ms === "number" && (
+                  <span className="text-muted">
+                    {s.t("opsLatency")}: <Mono className="text-ink">{Math.round(llmProbe.latency_ms)} ms</Mono>
+                  </span>
+                )}
+                {typeof llmProbe.status_code === "number" && (
+                  <span className="text-muted">
+                    HTTP <Mono className="text-ink">{llmProbe.status_code}</Mono>
+                  </span>
+                )}
+                {llmProbe.error && <span className="text-bad">{llmProbe.error}</span>}
+              </>
+            ) : null}
+          </div>
+        </Card>
+      )}
+
       <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
         <div className="space-y-4">
           <Card
@@ -79,15 +179,15 @@ export function OpsView() {
             actions={
               <div className="flex gap-0.5">
                 {FILTERS.map((f) => (
-                  <button key={f} onClick={() => setFilter(f)} className={cn("rounded px-1.5 py-0.5 text-[11px]", filter === f ? "bg-brand-50 text-brand-700" : "text-muted hover:bg-canvas")}>
-                    {f === "all" ? "all" : s.t(f)}
+                  <button key={f} onClick={() => setFilter(f)} className={cn("rounded px-1.5 py-0.5 text-[11px] focus-visible:outline-2 focus-visible:outline-brand", filter === f ? "bg-brand-50 text-brand-700" : "text-muted hover:bg-canvas")}>
+                    {f === "all" ? s.t("all") : s.t(f)}
                   </button>
                 ))}
               </div>
             }
           >
             <table className="w-full text-[12px]">
-              <thead className="bg-canvas text-[10.5px] uppercase tracking-wide text-muted">
+              <thead className="bg-canvas text-[11px] text-muted">
                 <tr>
                   <th className="px-3 py-2 text-start font-medium">{s.t("job")}</th>
                   <th className="px-3 py-2 text-start font-medium">{s.t("status")}</th>
@@ -98,13 +198,26 @@ export function OpsView() {
               </thead>
               <tbody className="divide-y divide-line">
                 {jobs.map((j) => (
-                  <tr key={j.id} onClick={() => setSel(j.id)} className={cn("cursor-pointer hover:bg-canvas/60", selected?.id === j.id && "bg-brand-50/40")}>
+                  <tr
+                    key={j.id}
+                    aria-selected={selected?.id === j.id}
+                    className={cn(
+                      "hover:bg-canvas/60",
+                      selected?.id === j.id && "bg-brand-50/40",
+                    )}
+                  >
                     <td className="px-3 py-2">
-                      <div className="truncate font-medium">{j.title}</div>
-                      <div className="flex items-center gap-1.5">
-                        <Mono className="text-muted">{j.id}</Mono>
-                        <Badge tone="neutral">{j.kind}</Badge>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSel(j.id)}
+                        className="block w-full rounded text-start focus-visible:outline-2 focus-visible:outline-brand"
+                      >
+                        <div className="truncate font-medium">{j.title}</div>
+                        <div className="flex items-center gap-1.5">
+                          <Mono className="text-muted">{j.id}</Mono>
+                          <Badge tone="neutral">{j.kind}</Badge>
+                        </div>
+                      </button>
                     </td>
                     <td className="px-3 py-2">
                       <StatusBadge status={j.status} label={s.t(j.status)} />
@@ -115,7 +228,10 @@ export function OpsView() {
                         <Mono className="w-8 text-end text-muted">{s.fmt.num(j.progress)}%</Mono>
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-muted">{s.fmt.time(j.updatedAt)} {j.reconnecting && <span role="status">· Reconnecting</span>}</td>
+                    <td className="px-3 py-2 text-muted">
+                      {s.fmt.time(j.updatedAt)}{" "}
+                      {j.reconnecting && <Badge tone="warn" className="ms-1">{s.t("reconnecting")}</Badge>}
+                    </td>
                     <td className="px-3 py-2 text-end">
                       {!s.online && !j.meta?.serverJob && !j.meta?.liveUpload && (j.status === "running" || j.status === "queued") && (
                         <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); s.cancelJob(j.id); }}>
@@ -149,12 +265,16 @@ export function OpsView() {
             }
           >
             <div ref={logRef} className="scroll-thin h-56 overflow-y-auto bg-ink p-3 font-mono text-[11px] leading-relaxed text-emerald-200" dir="ltr">
-              {allLogs.map((l, i) => (
-                <div key={i} className={cn(l.includes("fail") && "text-red-300", l.includes("complete") && "text-emerald-400")}>
-                  <span className="text-emerald-600/80">{String(i + 1).padStart(3, "0")} </span>
-                  {l}
-                </div>
-              ))}
+              {logLines.length === 0 ? (
+                <div className="text-emerald-200/70">{s.t("opsNoLogs")}</div>
+              ) : (
+                logLines.map((l, i) => (
+                  <div key={i} className={cn(l.includes("fail") && "text-red-300", l.includes("complete") && "text-emerald-400")}>
+                    <span className="text-emerald-600/80">{String(i + 1).padStart(3, "0")} </span>
+                    {l}
+                  </div>
+                ))
+              )}
               {selected?.status === "running" && <span className="pulse-dot inline-block h-3 w-1.5 bg-emerald-300 align-middle" />}
             </div>
           </Card>
@@ -171,14 +291,10 @@ export function OpsView() {
             <ul className="divide-y divide-line">
               {health.map((h) => (
                 <li key={h.name} className="flex items-center gap-2 px-3 py-2 text-[12px]">
-                  <span
-                    className={cn(
-                      "h-2 w-2 rounded-full",
-                      h.ok === true ? "bg-ok" : h.ok === false ? "bg-bad" : "bg-muted",
-                    )}
-                  />
                   <span className="font-medium">{h.name}</span>
-                  <Mono className="ms-auto truncate text-muted">{h.detail}</Mono>
+                  <Badge tone={h.ok === true ? "ok" : h.ok === false ? "bad" : "neutral"} className="ms-auto">
+                    {h.detail}
+                  </Badge>
                 </li>
               ))}
               {diagLoading && <li className="px-3 py-1.5 text-[10.5px] text-muted" role="status">…</li>}

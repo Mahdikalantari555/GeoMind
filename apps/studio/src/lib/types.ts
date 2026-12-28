@@ -196,6 +196,71 @@ export interface Provider {
   configured?: boolean;
 }
 
+export interface WorkspaceSettingsDto {
+  name?: string;
+  language?: "en" | "fa" | null;
+  offline?: boolean;
+  model_path?: string | null;
+  embedding_path?: string | null;
+  vision_path?: string | null;
+  default_collection?: string | null;
+  batch_size?: number;
+  thread_count?: number;
+  grounding_threshold?: number;
+  classifier_threshold?: number;
+  llm_provider?: "api" | "llamacpp" | "custom" | null;
+  llm_api_base_url?: string | null;
+  llm_api_key_env?: string;
+  llm_model_id?: string;
+  llm_context_window?: number;
+  embedding_provider?: "onnx" | "openai" | "voyage" | "custom" | "hashing" | "llama-cpp" | "cloudflare" | null;
+  embedding_backend?: "hashing" | "llama-cpp" | "sentence-transformers" | "onnx";
+  st_model_name?: string;
+  onnx_model_name?: string;
+  vector_backend?: "lancedb" | "local" | "numpy" | "qdrant" | "sqlite-vec";
+  pdf_parser?: "auto" | "opendataloader" | "pymupdf";
+  persist_secrets?: boolean;
+}
+
+export interface ModelHubEntry {
+  id: string;
+  name: string;
+  backend: "st" | "onnx" | string;
+  size_bytes: number;
+  downloaded: boolean;
+  loadable?: boolean;
+  space_id?: string | null;
+  path?: string | null;
+}
+
+export interface LlmDoctorProbe {
+  provider: string | null;
+  key_env: string | null;
+  key_configured: boolean;
+  base_url: string | null;
+  model_id: string | null;
+  context_window: number | null;
+  ok: boolean | null;
+  reachable?: boolean;
+  latency_ms?: number | null;
+  error?: string | null;
+  status_code?: number | null;
+}
+
+export interface DoctorCapabilities {
+  vision_installed: boolean;
+  opendataloader_installed: boolean;
+  qdrant_installed: boolean;
+  lancedb_installed: boolean;
+  sqlite_vec_installed: boolean;
+}
+
+export interface EnvOverrides {
+  HF_ENDPOINT?: string;
+  HF_HOME?: string;
+  GEOMEMORY_EMBEDDING_ROOT?: string;
+}
+
 export interface Settings {
   dataRoot: string;
   cogRoot: string;
@@ -206,4 +271,19 @@ export interface Settings {
   density: "compact" | "comfortable";
   classifierThreshold: number;
   groundingThreshold: number;
+  workspaceName?: string;
+  workspaceLanguage?: "en" | "fa" | null;
+  offline?: boolean;
+  batchSize?: number;
+  threadCount?: number;
+  llmProvider?: WorkspaceSettingsDto["llm_provider"];
+  llmApiKeyEnv?: string;
+  llmContextWindow?: number;
+  embeddingProvider?: WorkspaceSettingsDto["embedding_provider"];
+  embeddingBackend?: WorkspaceSettingsDto["embedding_backend"];
+  onnxModelName?: string;
+  stModelName?: string;
+  visionPath?: string | null;
+  vectorBackend?: WorkspaceSettingsDto["vector_backend"];
+  pdfParser?: WorkspaceSettingsDto["pdf_parser"];
 }

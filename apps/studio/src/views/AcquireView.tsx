@@ -28,7 +28,7 @@ function Thumb({ seed, cloud }: { seed: number; cloud: number }) {
         <span
           key={i}
           className="absolute rounded-full bg-white/80 blur-[3px]"
-          style={{ width: 18 + ((seed + i) * 7) % 20, height: 10 + ((seed + i) * 5) % 10, left: `${((seed + 1) * (i + 3) * 17) % 90}%`, top: `${((seed + 2) * (i + 1) * 23) % 80}%` }}
+          style={{ width: 18 + ((seed + i) * 7) % 20, height: 10 + ((seed + i) * 5) % 10, insetInlineStart: `${((seed + 1) * (i + 3) * 17) % 90}%`, top: `${((seed + 2) * (i + 1) * 23) % 80}%` }}
         />
       ))}
     </div>
@@ -225,13 +225,13 @@ export function AcquireView() {
                 ))}
               </select>
             </Field>
-            <Field label={s.t("dateRange")}>
+            <Field as="group" label={s.t("dateRange")}>
               <div className="grid grid-cols-2 gap-1.5" dir="ltr">
                 <input aria-label={s.lang === "fa" ? "تاریخ شروع" : "Start date"} type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={cn(inputCls, "font-mono text-[12px]")} />
                 <input aria-label={s.lang === "fa" ? "تاریخ پایان" : "End date"} type="date" value={to} onChange={(e) => setTo(e.target.value)} className={cn(inputCls, "font-mono text-[12px]")} />
               </div>
             </Field>
-            <Button size="sm" onClick={() => { const end = new Date(); const start = new Date(end); start.setUTCDate(start.getUTCDate() - 29); setFrom(start.toISOString().slice(0,10)); setTo(end.toISOString().slice(0,10)); }}>Last 30 days</Button>
+            <Button size="sm" onClick={() => { const end = new Date(); const start = new Date(end); start.setUTCDate(start.getUTCDate() - 29); setFrom(start.toISOString().slice(0,10)); setTo(end.toISOString().slice(0,10)); }}>{s.t("last30Days")}</Button>
             {invalidDates && <p role="alert">Select a valid start and end date in chronological order.</p>}
             <Field label={`${s.t("cloudCover")} · ${s.fmt.pct(cloud)}`}>
               <input type="range" min={0} max={100} value={cloud} onChange={(e) => setCloud(+e.target.value)} className="w-full" dir="ltr" />
@@ -251,7 +251,7 @@ export function AcquireView() {
             <div className="grid h-64 place-items-center rounded-lg border border-dashed border-line text-muted">
               <div className="text-center">
                 <Satellite className="mx-auto mb-2 h-8 w-8 text-line" />
-                <p className="text-[12.5px]">Run a search to list scenes intersecting the active ROI.</p>
+                <p className="text-[12.5px]">{s.t("runSearchHint")}</p>
               </div>
             </div>
           ) : (
@@ -260,7 +260,7 @@ export function AcquireView() {
                 <span>
                   {s.fmt.num(visible.length)} {s.t("results")}
                 </span>
-                <input placeholder={s.t("filterById")} value={roiFilter ?? ""} onChange={(e) => setRoiFilter(e.target.value || null)} className="ms-auto h-7 w-44 rounded-md border border-line bg-surface px-2 font-mono text-[11px]" dir="ltr" />
+                <input aria-label={s.t("filterById")} placeholder={s.t("filterById")} value={roiFilter ?? ""} onChange={(e) => setRoiFilter(e.target.value || null)} className="ms-auto h-7 w-44 rounded-md border border-line bg-surface px-2 font-mono text-[11px] focus-visible:outline-2 focus-visible:outline-brand" dir="ltr" />
               </div>
               {visible.length === 0 && (scenes?.length ? <p>{s.t("noMatchingIds")} <Button onClick={() => setRoiFilter(null)}>{s.t("clearFilter")}</Button></p> : <p>{s.t("noScenesFound")}</p>)}
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

@@ -41,13 +41,15 @@ export function TrainingView() {
     <div className="scroll-thin h-full overflow-y-auto p-5">
       <PageHeader
         title={s.t("nav_training")}
-        subtitle="geolearn · Correct → Learn · CPU-frugal online partial_fit, seconds not hours"
+        subtitle="geolearn online partial_fit, seconds on CPU"
         actions={
           <>
-            <Badge tone="neutral">
-              <Cpu className="h-3 w-3" /> CPU · 4 threads
-            </Badge>
-            {labelled.length === 0 ? <Button onClick={() => document.getElementById("review-queue")?.scrollIntoView()}>0 eligible · Review feedback</Button> : <Button variant="primary" onClick={() => s.trainNow()} disabled={ts?.running || liveJob?.status === "running" || liveJob?.status === "queued"}>
+            {s.settings.threadCount !== undefined && (
+              <Badge tone="neutral">
+                <Cpu className="h-3 w-3" /> CPU ({s.fmt.num(s.settings.threadCount)} threads)
+              </Badge>
+            )}
+            {labelled.length === 0 ? <Button onClick={() => document.getElementById("review-queue")?.scrollIntoView()}>{s.t("reviewFeedbackCount")}</Button> : <Button variant="primary" onClick={() => s.trainNow()} disabled={ts?.running || liveJob?.status === "running" || liveJob?.status === "queued"}>
               <Zap className="h-3.5 w-3.5" /> {ts?.running ? s.t("training") : `${s.t("trainNow")} (${s.fmt.num(labelled.length)})`}
             </Button>}
           </>
@@ -80,6 +82,7 @@ export function TrainingView() {
                   {s.t("selectAll")}
                 </button>
                 <input
+                  aria-label={s.t("reviewNote")}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder={s.t("reviewNote")}
@@ -123,14 +126,14 @@ export function TrainingView() {
                   editing === r.id ? (
                     <div className="flex items-center gap-1.5">
                       {r.kind === "classification" ? (
-                        <select value={val} onChange={(e) => setVal(e.target.value)} className={cn(inputCls, "h-7 w-32 text-[12px]")}>
+                        <select aria-label={s.t("correct")} value={val} onChange={(e) => setVal(e.target.value)} className={cn(inputCls, "h-7 w-32 text-[12px]")}>
                           <option value="">—</option>
                           {CROPS.map((c) => (
                             <option key={c}>{c}</option>
                           ))}
                         </select>
                       ) : (
-                        <input value={val} onChange={(e) => setVal(e.target.value)} className={cn(inputCls, "h-7 w-56 text-[12px]")} placeholder="corrected answer" />
+                        <input aria-label={s.t("settingsCorrectedAnswer")} value={val} onChange={(e) => setVal(e.target.value)} className={cn(inputCls, "h-7 w-56 text-[12px]")} placeholder={s.t("settingsCorrectedAnswer")} />
                       )}
                       <Button size="sm" variant="primary" disabled={!val} onClick={() => { s.reviewAction(r.id, "corrected", val, note || undefined); setEditing(null); }}>
                         <Check className="h-3.5 w-3.5" />
@@ -181,7 +184,7 @@ export function TrainingView() {
 
           <Card title="partial_fit">
             <div className="p-3">
-              {s.online ? <div role="status">{liveJob ? <>{liveJob.title} · {liveJob.status} · {liveJob.progress}%<Progress value={liveJob.progress}/>{liveJob.logs.at(-1)}</> : "No training job yet"}</div> : ts ? (
+              {s.online ? <div role="status">{liveJob ? <>{liveJob.title} ({s.t(liveJob.status)}, {liveJob.progress}%)<Progress value={liveJob.progress}/>{liveJob.logs.at(-1)}</> : s.t("noTrainingJob")}</div> : ts ? (
                 <>
                   <div className="flex items-center justify-between text-[12px]">
                     <span className="text-muted">batch</span>

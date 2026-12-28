@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   connectProvider,
   discoverModels,
+  isAdminRequiredError,
   listProviders,
   registerProvider,
   updateWorkspaceSettings,
 } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import type { Provider } from "@/lib/types";
-import { Button, inputCls } from "./ui";
+import { Badge, Button, inputCls, Mono } from "./ui";
 
 type Saved = Record<string, string[]>;
 const storage = "gm.provider-library.v1";
@@ -29,6 +30,8 @@ export function ProviderPicker() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const discoverAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => discoverAbortRef.current?.abort(), []);
   const [saved, save] = useState<Saved>(() => {
     try {
       const raw: unknown = JSON.parse(localStorage.getItem(storage) || "{}");
@@ -67,13 +70,18 @@ export function ProviderPicker() {
   const provider = catalog.find((p) => p.name === name);
   const selected = provider ? (saved[provider.base] ?? []) : [];
 
+  const formatErr = (error: unknown) => {
+    if (isAdminRequiredError(error)) return s.t("adminTokenRequired");
+    return error instanceof Error ? error.message : String(error);
+  };
+
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setMessage("");
     try {
       await action();
     } catch (error) {
-      setMessage(String(error));
+      if ((error as Error)?.name !== "AbortError") setMessage(formatErr(error));
     } finally {
       setBusy(false);
     }
@@ -108,20 +116,45 @@ export function ProviderPicker() {
       setApiKey("");
       s.updateSettings({ llmUrl: provider.base, llmModel: id });
       setMessage(s.t("providerApplied"));
-      await s.refreshLive();
+      await Promise.all([s.refreshWorkspace(), s.refreshLive()]);
     });
   }
 
   return (
-    <fieldset disabled={busy} className="space-y-2 border-b border-line pb-3">
-      <div className="flex gap-2">
-        <Button onClick={() => setRegisterWizard((v) => !v)}>{s.t("providerAdd")}</Button>
-        <Button onClick={() => setConnectWizard((v) => !v)}>{s.t("providerCustom")}</Button>
+    <fieldset disabled={busy} className="space-y-3 border-b border-line pb-3">
+      {(s.settings.llmModel || s.settings.llmUrl) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-canvas px-2.5 py-2 text-[12px]">
+          <Badge tone="brand">{s.t("providerActiveModel")}</Badge>
+          <Mono className="font-medium text-ink">{s.settings.llmModel || "—"}</Mono>
+          {s.settings.llmUrl && <Mono className="truncate text-muted">{s.settings.llmUrl}</Mono>}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={() => {
+            setRegisterWizard((v) => !v);
+            setConnectWizard(false);
+            setMessage("");
+          }}
+        >
+          {s.t("providerAdd")}
+        </Button>
+        <Button
+          onClick={() => {
+            setConnectWizard((v) => !v);
+            setRegisterWizard(false);
+            setMessage("");
+          }}
+        >
+          {s.t("providerCustom")}
+        </Button>
       </div>
 
       {registerWizard && (
-        <div className="space-y-2">
-          <label className="block">
+        <div className="space-y-2 rounded-md border border-line bg-canvas/50 p-2.5">
+          <div className="text-[12px] font-medium text-ink">{s.t("providerRegisterHint")}</div>
+          <label className="block text-[12px]">
             {s.t("providerName")}
             <input
               className={inputCls}
@@ -130,7 +163,7 @@ export function ProviderPicker() {
               placeholder="Acme Research"
             />
           </label>
-          <label className="block">
+          <label className="block text-[12px]">
             {s.t("providerBase")}
             <input
               type="url"
@@ -163,8 +196,9 @@ export function ProviderPicker() {
       )}
 
       {connectWizard && (
-        <div className="space-y-2">
-          <label className="block">
+        <div className="space-y-2 rounded-md border border-line bg-canvas/50 p-2.5">
+          <div className="text-[12px] font-medium text-ink">{s.t("providerConnectDetail")}</div>
+          <label className="block text-[12px]">
             {s.t("providerConnectHint")}
             <input
               type="url"
@@ -217,11 +251,14 @@ export function ProviderPicker() {
               </option>
             ))}
           </select>
-          <small dir="ltr" className="block text-muted">
-            {provider.base} · {provider.keyEnv} ·{" "}
-            {provider.configured ? s.t("providerConfigured") : s.t("providerKeyMissing")}
+          <small dir="ltr" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted">
+            <Mono>{provider.base}</Mono>
+            <Mono>{provider.keyEnv}</Mono>
+            <Badge tone={provider.configured ? "ok" : "warn"}>
+              {provider.configured ? s.t("providerConfigured") : s.t("providerKeyMissing")}
+            </Badge>
           </small>
-          <label className="block">
+          <label className="block text-[12px]">
             {s.t("providerKeyLabel")}
             <input
               type="password"
@@ -234,10 +271,13 @@ export function ProviderPicker() {
           <Button
             onClick={() =>
               run(async () => {
+                discoverAbortRef.current?.abort();
                 const controller = new AbortController();
+                discoverAbortRef.current = controller;
                 // Pass the session key so discovery works before the model is
                 // applied; it is never persisted by the browser or the gateway.
-                setModels(await discoverModels(provider.name, controller.signal, apiKey));
+                const list = await discoverModels(provider.name, controller.signal, apiKey);
+                if (!controller.signal.aborted) setModels(list);
               })
             }
           >

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   discoverModels: vi.fn(),
   updateWorkspaceSettings: vi.fn(),
   refreshLive: vi.fn(),
+  refreshWorkspace: vi.fn(),
   updateSettings: vi.fn(),
   store: {} as Record<string, unknown>,
 }));
@@ -19,6 +20,8 @@ vi.mock("@/lib/api", () => ({
   connectProvider: mocks.connectProvider,
   discoverModels: mocks.discoverModels,
   updateWorkspaceSettings: mocks.updateWorkspaceSettings,
+  isAdminRequiredError: (err: unknown) =>
+    (err as { status?: number } | null)?.status === 403 || /403/.test(String(err)),
   basemapTileUrl: (p: string) => `/api/v1/data/maps/tiles/${p}/{z}/{x}/{y}.png`,
   mapGlyphsUrl: () => "/api/v1/data/maps/glyphs/{fontstack}/{range}.pbf",
   previewUrlFor: (id: string, href: string) =>
@@ -42,6 +45,7 @@ function setStore(overrides: Record<string, unknown> = {}) {
     settings: {},
     updateSettings: mocks.updateSettings,
     refreshLive: mocks.refreshLive,
+    refreshWorkspace: mocks.refreshWorkspace,
     ...overrides,
   });
 }
@@ -55,6 +59,7 @@ beforeEach(() => {
   mocks.discoverModels.mockResolvedValue(["gpt-4o"]);
   mocks.updateWorkspaceSettings.mockResolvedValue({});
   mocks.refreshLive.mockResolvedValue(undefined);
+  mocks.refreshWorkspace.mockResolvedValue(undefined);
   setStore();
 });
 

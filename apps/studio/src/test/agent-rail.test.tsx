@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   setMessages: vi.fn(),
   setConversationId: vi.fn(),
   setAgentDraft: vi.fn(),
+  setRailOpen: vi.fn(),
   toast: vi.fn(),
   store: {} as Record<string, unknown>,
   messages: [] as unknown[],
@@ -76,6 +77,7 @@ function setStore(overrides: Record<string, unknown> = {}) {
     setAgentDraft: mocks.setAgentDraft,
     conversationId: undefined,
     setConversationId: mocks.setConversationId,
+    setRailOpen: mocks.setRailOpen,
     settings: { llmModel: "gpt-4o", groundingThreshold: 0.62 },
     lang: "en",
     t: (k: string) => k,
@@ -143,6 +145,23 @@ describe("AgentRail live chat (F-095)", () => {
       expect(matches.some((el) => el.tagName === "LI")).toBe(true);
     });
     expect(screen.getByText("configureLlm")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /savePlaybook/ })).toBeNull();
+  });
+
+  it("hides savePlaybook on error caveats and shows em-dash when llmModel is empty", async () => {
+    setStore({ settings: { llmModel: "", groundingThreshold: 0.62 } });
+    mocks.messages = [
+      { id: "m1", role: "agent", text: "Request failed", caveats: ["Upstream timeout"] },
+    ];
+    render(<AgentRail />);
+    expect(screen.getByText("—")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /savePlaybook/ })).toBeNull();
+  });
+
+  it("renders a mobile close button that closes the rail", () => {
+    render(<AgentRail />);
+    fireEvent.click(screen.getByRole("button", { name: "closePanel" }));
+    expect(mocks.setRailOpen).toHaveBeenCalledWith(false);
   });
 
   it("never uses a scripted reply when the gateway is offline", async () => {

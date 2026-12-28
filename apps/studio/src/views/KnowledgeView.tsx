@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { AlertTriangle, ExternalLink, FileText, Loader2, Search, Settings2, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ExternalLink, FileText, Loader2, Search, Settings2, X } from "lucide-react";
 import { useStore } from "@/lib/store";
 import { groundedAsk, hybridSearch } from "@/lib/api";
 import type { Passage, QAResult } from "@/lib/types";
@@ -21,13 +21,13 @@ export function Gauge({ value, threshold, label }: { value: number; threshold: n
   const ok = value >= threshold;
   return (
     <div className="min-w-32">
-      <div className="mb-1 flex items-center justify-between text-[10.5px] uppercase tracking-wide text-muted">
+      <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
         <span>{label}</span>
         <Mono className={cn("font-medium", ok ? "text-ok" : "text-bad")}>{s.fmt.pct(pct)}</Mono>
       </div>
       <div className="relative h-2 rounded-full bg-line" dir="ltr">
         <div className={cn("h-full rounded-full", ok ? "bg-ok" : "bg-bad")} style={{ width: `${pct}%` }} />
-        <div className="absolute -top-0.5 h-3 w-0.5 bg-ink/60" style={{ left: `${threshold * 100}%` }} title={`threshold ${threshold}`} />
+        <div className="absolute -top-0.5 h-3 w-0.5 bg-ink/60" style={{ insetInlineStart: `${threshold * 100}%` }} title={`threshold ${threshold}`} />
       </div>
     </div>
   );
@@ -103,8 +103,9 @@ export function ProvenanceDrawer({ passage, index, onClose }: { passage: Passage
             <Mono className="break-all text-muted">{passage.assetId || "—"}</Mono>
           </dd>
           <dt className="text-muted">{s.t("segment")}</dt>
-          <dd>
-            <Mono>{passage.id}</Mono> <Button size="sm" onClick={async () => {try {await navigator.clipboard.writeText(passage.id); s.toast(s.t("segmentCopied"), "ok");} catch {s.toast(s.t("clipboardUnavailable"), "warn");}}}>{s.t("copySegmentId")}</Button>
+          <dd className="space-y-1">
+            <Mono className="block break-all">{passage.id}</Mono>
+            <Button size="sm" onClick={async () => {try {await navigator.clipboard.writeText(passage.id); s.toast(s.t("segmentCopied"), "ok");} catch {s.toast(s.t("clipboardUnavailable"), "warn");}}}>{s.t("copySegmentId")}</Button>
           </dd>
         </dl>
         {passage.rasterCoord && (
@@ -116,7 +117,7 @@ export function ProvenanceDrawer({ passage, index, onClose }: { passage: Passage
               s.requestFly(passage.rasterCoord!);
             }}
           >
-            <ExternalLink className="h-3.5 w-3.5" /> Locate on map
+            <ExternalLink className="h-3.5 w-3.5" /> {s.t("locateOnMap")}
           </Button>
         )}
       </div>
@@ -173,19 +174,20 @@ export function KnowledgeView() {
     <div className="flex h-full min-h-0">
       <div className="scroll-thin min-w-0 flex-1 overflow-y-auto p-5">
         {error && <p role="alert" className="text-bad">{error}</p>}
-        <PageHeader title={s.t("nav_knowledge")} subtitle={`${s.t("privacy")}: ${s.settings.llmUrl || "—"} · Grounded QA · every claim cites a segment or abstains · threshold ${threshold}`} />
+        <PageHeader title={s.t("nav_knowledge")} subtitle={`${s.t("privacy")}: ${s.settings.llmUrl || "—"} (threshold ${threshold})`} />
         <div className="rounded-lg border border-line bg-surface p-2 shadow-sm">
           <div className="flex items-center gap-2">
             <Search className="ms-1 h-4 w-4 text-muted" />
             <input
+              aria-label={s.t("ask")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && ask()}
               placeholder={s.t("ask")}
-              className="h-9 flex-1 bg-transparent text-[14px] outline-none"
+              className="h-9 flex-1 rounded bg-transparent text-[14px] focus-visible:outline-2 focus-visible:outline-brand"
             />
             <Button variant="primary" onClick={() => ask()} disabled={loading || !q.trim()}>
-              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} {s.t("askNow")}
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />} {s.t("askNow")}
             </Button>
           </div>
           <div className="mt-1.5 flex items-center gap-1 border-t border-line pt-1.5">
@@ -203,10 +205,10 @@ export function KnowledgeView() {
             <Field label={s.t("collection")}>
               <select disabled={!s.online} value={filters.collection} onChange={e=>setFilters(f=>({...f,collection:e.target.value}))} className={inputCls}><option value="">{s.t("allCollections")}</option>{s.collections.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
             </Field>
-            <Field label={s.t("dateRange")}>
+            <Field as="group" label={s.t("dateRange")}>
               <div className="grid grid-cols-2 gap-1" dir="ltr">
-                <input disabled={!s.online} type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} className={cn(inputCls, "h-7 font-mono text-[11px]")} />
-                <input disabled={!s.online} type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} className={cn(inputCls, "h-7 font-mono text-[11px]")} />
+                <input aria-label={s.lang === "fa" ? "تاریخ شروع" : "Start date"} disabled={!s.online} type="date" value={filters.from} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} className={cn(inputCls, "h-7 font-mono text-[11px]")} />
+                <input aria-label={s.lang === "fa" ? "تاریخ پایان" : "End date"} disabled={!s.online} type="date" value={filters.to} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} className={cn(inputCls, "h-7 font-mono text-[11px]")} />
               </div>
             </Field>
             <Field label={s.t("bbox")}>
@@ -259,7 +261,7 @@ export function KnowledgeView() {
             {res.abstained ? (
               <Card className="border-warn/40">
                 <div className="flex gap-3 p-4">
-                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-warn-50 text-warn">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-warn-50 text-warn">
                     <AlertTriangle className="h-5 w-5" />
                   </div>
                   <div className="flex-1">
@@ -269,7 +271,7 @@ export function KnowledgeView() {
                     <div className="mt-3 flex flex-wrap gap-6">
                       <Gauge value={res.topScore} threshold={threshold} label={s.t("grounding")} />
                       <div className="text-[11.5px] text-muted">
-                        {res.caveats.join(' · ')}
+                        {res.caveats.join(" ")}
                       </div>
                     </div>
                   </div>
@@ -285,7 +287,7 @@ export function KnowledgeView() {
                   </div>
                   {res.caveats.length > 0 && (
                     <div className="mt-4 rounded-md bg-canvas p-2.5 text-[11.5px] text-muted">
-                      <div className="mb-1 font-medium uppercase tracking-wide">{s.t("caveats")}</div>
+                      <div className="mb-1 font-medium">{s.t("caveats")}</div>
                       <ul className="list-disc space-y-0.5 ps-4">
                         {res.caveats.map((c) => (
                           <li key={c}>{c}</li>

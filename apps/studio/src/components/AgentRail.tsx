@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, Loader2, Play, Save, Send, Wrench, XCircle, User } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronDown, Loader2, Play, Save, Send, Wrench, X, XCircle, User } from "lucide-react";
 import { useStore, uid } from "@/lib/store";
 import {
   getConversation,
@@ -205,14 +205,22 @@ export function AgentRail() {
     <aside className="max-md:absolute max-md:inset-x-0 max-md:top-12 max-md:bottom-12 max-md:z-30 max-md:w-full max-md:h-auto flex h-full w-[400px] shrink-0 border-s border-line bg-surface">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-2 border-b border-line px-3 py-2">
-          <div className="grid h-6 w-6 place-items-center rounded bg-brand text-white">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-brand text-white">
             <Bot className="h-3.5 w-3.5" />
           </div>
-          <div className="text-[12.5px] font-semibold">{s.t("geoAgent")}</div>
-          <Badge tone={s.online ? "ok" : "warn"} className="ms-1">
-            <span className={cn("h-1.5 w-1.5 rounded-full", s.online ? "bg-ok" : "bg-warn")} /> {s.online ? s.t("liveStream") : s.t("local")}
+          <div className="shrink-0 text-[12.5px] font-semibold">{s.t("geoAgent")}</div>
+          <Badge tone={s.online ? "ok" : "warn"} className="ms-1 shrink-0">
+            {s.online ? s.t("liveStream") : s.t("local")}
           </Badge>
-          <Mono className="ms-auto truncate text-muted">{s.settings.llmModel}</Mono>
+          <Mono className="ms-auto min-w-0 truncate text-muted">{s.settings.llmModel || "—"}</Mono>
+          <button
+            type="button"
+            onClick={() => s.setRailOpen(false)}
+            aria-label={s.t("closePanel")}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-canvas hover:text-ink focus-visible:outline-2 focus-visible:outline-brand md:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </header>
 
         {!s.online && (
@@ -227,7 +235,7 @@ export function AgentRail() {
         )}
 
         <div className="border-b border-line">
-          <button onClick={() => setPbOpen((o) => !o)} className="flex w-full items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted hover:bg-canvas">
+          <button onClick={() => setPbOpen((o) => !o)} className="flex w-full items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-muted hover:bg-canvas focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-brand">
             <Play className="h-3 w-3" /> {s.t("playbooks")} <ChevronDown className={cn("ms-auto h-3.5 w-3.5 transition-transform", !pbOpen && "-rotate-90 rtl:rotate-90")} />
           </button>
           {pbOpen && (
@@ -277,6 +285,7 @@ export function AgentRail() {
         >
           <div className="flex items-end gap-1.5 rounded-lg border border-line bg-canvas p-1.5 focus-within:border-brand">
             <textarea
+              aria-label={s.t("typeMessage")}
               value={draft}
               onChange={(e) => s.setAgentDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -287,7 +296,7 @@ export function AgentRail() {
               }}
               rows={2}
               placeholder={s.t("typeMessage")}
-              className="max-h-32 flex-1 resize-none bg-transparent px-1 text-[13px] outline-none"
+              className="max-h-32 flex-1 resize-none rounded bg-transparent px-1 text-[13px] focus-visible:outline-2 focus-visible:outline-brand"
             />
             <button aria-label={s.lang === "fa" ? "ارسال پیام" : "Send message"} type="submit" disabled={busy || !draft.trim()} className="grid h-7 w-7 place-items-center rounded-md bg-brand text-white disabled:opacity-40">
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5 rtl:-scale-x-100" />}
@@ -320,7 +329,7 @@ function MessageBubble({ m, onChip, onSave }: { m: ChatMessage; onChip: (i: numb
     <div className="space-y-2">
       {m.plan && (
         <div className="rounded-md border border-line bg-canvas/60 p-2">
-          <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">{s.t("plan")}</div>
+          <div className="mb-1 text-[10.5px] font-medium text-muted">{s.t("plan")}</div>
           <ol className="list-decimal space-y-0.5 ps-4 text-[11.5px]">
             {m.plan.map((p) => (
               <li key={p}>{p}</li>
@@ -378,7 +387,7 @@ function MessageBubble({ m, onChip, onSave }: { m: ChatMessage; onChip: (i: numb
       )}
       {!m.streaming && m.citations && m.citations.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[10px] font-medium uppercase tracking-wide text-muted">{s.t("sources")}</div>
+          <div className="text-[10.5px] font-medium text-muted">{s.t("sources")}</div>
           {m.citations.map((c, i) => (
             <button key={c.id} onClick={() => onChip(i)} className="flex w-full items-center gap-2 rounded-md border border-line px-2 py-1 text-start text-[11px] hover:bg-canvas">
               <span className="font-mono font-semibold text-brand-700">[{i + 1}]</span>
@@ -396,7 +405,7 @@ function MessageBubble({ m, onChip, onSave }: { m: ChatMessage; onChip: (i: numb
       )}
       {!m.streaming && m.caveats && m.caveats.length > 0 && (
         <div className="rounded-md bg-warn-50/60 p-2 text-[11px] text-warn">
-          <div className="mb-0.5 font-medium uppercase tracking-wide">{s.t("caveats")}</div>
+          <div className="mb-0.5 font-medium">{s.t("caveats")}</div>
           <ul className="list-disc ps-4">
             {m.caveats.map((c) => (
               <li key={c}>{c}</li>
@@ -404,7 +413,7 @@ function MessageBubble({ m, onChip, onSave }: { m: ChatMessage; onChip: (i: numb
           </ul>
         </div>
       )}
-      {!m.streaming && m.text && (
+      {!m.streaming && m.text && !m.degraded && !(m.caveats && m.caveats.length > 0) && (
         <button onClick={onSave} className="flex items-center gap-1.5 text-[11px] text-muted hover:text-brand-700">
           <Save className="h-3 w-3" /> {s.t("savePlaybook")}
         </button>

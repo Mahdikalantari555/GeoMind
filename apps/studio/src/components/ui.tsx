@@ -78,27 +78,45 @@ export function Progress({ value, className, tone = "brand" }: { value: number; 
   return (
     <div role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Number.isFinite(value) ? Math.min(100, Math.max(0,value)) : undefined} className={cn("h-1.5 w-full overflow-hidden rounded-full bg-line", className)}>
       <div
-        className={cn("h-full rounded-full transition-all duration-500", tone === "brand" && "bg-brand", tone === "bad" && "bg-bad", tone === "ok" && "bg-ok")}
+        className={cn("h-full rounded-full transition-[width] duration-500", tone === "brand" && "bg-brand", tone === "bad" && "bg-bad", tone === "ok" && "bg-ok")}
         style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
       />
     </div>
   );
 }
 
-export function Field({ label, children, hint }: { label: ReactNode; children: ReactNode; hint?: ReactNode }) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-muted">{label}</span>
+export function Field({
+  label,
+  children,
+  hint,
+  as = "label",
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  hint?: ReactNode;
+  as?: "label" | "group";
+}) {
+  const inner = (
+    <>
+      <span className="mb-1 block text-[11.5px] font-medium text-muted">{label}</span>
       {children}
       {hint && <span className="mt-1 block text-[11px] text-muted">{hint}</span>}
-    </label>
+    </>
   );
+  if (as === "group") {
+    return (
+      <div role="group" aria-label={typeof label === "string" ? label : undefined} className="block">
+        {inner}
+      </div>
+    );
+  }
+  return <label className="block">{inner}</label>;
 }
 
-export const inputCls = "h-8 w-full rounded-md border border-line bg-surface px-2.5 text-[13px] text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20";
+export const inputCls = "h-8 w-full rounded-md border border-line bg-surface px-2.5 text-[13px] text-ink outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/25";
 
 export function Mono({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn("font-mono text-[11.5px] tabular-nums", className)} dir="ltr">{children}</span>;
+  return <bdi className={cn("font-mono text-[11.5px] tabular-nums", className)} dir="ltr">{children}</bdi>;
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
@@ -113,11 +131,18 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (b: boolean) => void; label?: ReactNode }) {
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (b: boolean) => void; label?: ReactNode; disabled?: boolean }) {
   return (
-    <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-2 text-[13px]">
-      <span className={cn("relative inline-block h-4.5 w-8 rounded-full transition-colors", checked ? "bg-brand" : "bg-line")}>
-        <span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-all", checked ? "start-4" : "start-0.5")} />
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="flex items-center gap-2 rounded-md text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <span className={cn("relative inline-block h-4.5 w-8 shrink-0 rounded-full transition-colors", checked ? "bg-brand" : "bg-line")}>
+        <span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-[inset-inline-start]", checked ? "start-4" : "start-0.5")} />
       </span>
       {label}
     </button>
