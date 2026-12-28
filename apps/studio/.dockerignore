@@ -1,0 +1,8 @@
+node_modules
+dist
+pnpm-lock.yaml
+src/test
+*.test.*
+**/*.test.*
+.env*
+**/.env*

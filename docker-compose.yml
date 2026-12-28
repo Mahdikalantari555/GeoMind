@@ -3,16 +3,24 @@ services:
     build:
       context: .
       dockerfile: server/Dockerfile
+      target: slim
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - workspace_data:/workspace
     environment:
-      # LLM key — set on host, forwarded into gateway only (never into web)
+      # LLM key — set on host, forwarded into gateway only (never into studio/web)
       GEOMEMORY_LLM_API_KEY: ${GEOMEMORY_LLM_API_KEY:-}
       GEOMIND_WORKSPACE: /workspace
-      # Container isolation comes from the published port mapping.
+      # Bound to 0.0.0.0 inside the Compose bridge network so nginx can reach
+      # http://gateway:8000; host exposure stays loopback-only via ports above.
       GEOMIND_BIND: 0.0.0.0
+      GEOMIND_PORT: ${GEOMIND_PORT:-8000}
+      # Never hardcode GEOMIND_AUTH=off (it overrides GEOMIND_API_TOKEN).
+      # Loopback single-user alpha opts into insecure bind explicitly; unset or
+      # set to 0 and supply tokens before exposing beyond localhost.
+      GEOMIND_AUTH: ${GEOMIND_AUTH:-}
+      GEOMIND_ALLOW_INSECURE_BIND: ${GEOMIND_ALLOW_INSECURE_BIND:-1}
       # Set both tokens for a non-loopback deployment (auth is enabled when
       # GEOMIND_API_TOKEN is non-empty). The admin token guards settings,
       # providers, environment and model-management routes.
@@ -21,8 +29,18 @@ services:
       GEOMIND_CORS_ORIGINS: ${GEOMIND_CORS_ORIGINS:-http://localhost:5174,http://127.0.0.1:5174}
     # Single writer invariant: exactly one gateway container
     restart: unless-stopped
+    mem_limit: 4g
+    pids_limit: 256
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ.get('GEOMIND_PORT', '8000')}/health\", timeout=4).read()"
       interval: 10s
       timeout: 5s
       retries: 10
@@ -34,11 +52,22 @@ services:
       context: apps/studio
       dockerfile: Dockerfile
     ports:
-      - "5174:80"
+      - "127.0.0.1:5174:80"
     depends_on:
       gateway:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
 
   # Frozen admin console — opt-in only (docker compose --profile reference up).
   web:
@@ -47,11 +76,22 @@ services:
       context: apps/web
       dockerfile: Dockerfile
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
       gateway:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 128
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   workspace_data:

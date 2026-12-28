@@ -1,0 +1,57 @@
+# VCS & tooling
+.git
+.github
+.vscode
+.opencode
+.agents
+.gstack
+.zvec-grep
+.unslop-anything
+.DS_Store
+**/.DS_Store
+
+# JS deps & build outputs (keep apps/web itself for reference profile)
+**/node_modules
+**/dist
+
+# Workspaces, local runtime state, models & secrets
+workspace*
+Workspaces
+out
+sample
+research
+tasks
+.env*
+**/.env*
+**/*.db
+**/*.sqlite*
+**/*.gguf
+**/*.onnx
+**/*.pt
+**/*.pth
+models/
+**/models/
+
+# Python venvs, caches & packaging metadata
+venv/
+.venv/
+**/venv/
+**/.venv/
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/*.egg-info
+
+# Docs, plans & tests (keep README.md for pyproject metadata)
+docs
+plans
+tests
+**/docs
+**/plans
+**/tests
+libs/geomemory/geomemorytest
+libs/geomemory/geomemory-evals
+libs/geomemory/benchmarks
+libs/geomemory/apps

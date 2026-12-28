@@ -1,16 +1,11 @@
-# Gateway — FastAPI facade over geomemory + geoagent
-FROM python:3.12-slim
+# Gateway — FastAPI facade over geomemory + geoagent (multi-stage slim image)
+FROM python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
-WORKDIR /app
-
-# System deps for rasterio/geopandas optional (kept minimal for core)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl build-essential \
-  && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
 
 # Copy dependency manifests first for layer caching
 COPY libs/geodomain/pyproject.toml libs/geodomain/README.md* libs/geodomain/
@@ -21,35 +16,61 @@ COPY libs/geomemory/pyproject.toml libs/geomemory/README.md* libs/geomemory/
 COPY libs/geoagent/pyproject.toml libs/geoagent/README.md* libs/geoagent/
 COPY server/pyproject.toml server/
 
-# Copy sources (install needs package data)
+# Copy package sources only (exclude tests and fixtures)
 COPY libs/geodomain/src libs/geodomain/src
 COPY libs/geospatial_core/src libs/geospatial_core/src
 COPY libs/data_engine/src libs/data_engine/src
 COPY libs/geolearn/src libs/geolearn/src
 COPY libs/geomemory/src libs/geomemory/src
-COPY libs/geomemory/geomemorytest libs/geomemory/geomemorytest
 COPY libs/geoagent/src libs/geoagent/src
-COPY libs/geoagent/tests libs/geoagent/tests
 COPY server/src server/src
 
-# The gateway imports Data Engine visualization and STAC support; Conda
-# normally supplies these runtime dependencies, but the slim image does not.
-RUN pip install --upgrade pip \
- && pip install "matplotlib>=3.7" "pystac-client>=0.7" "planetary-computer>=1.0" \
- && pip install -e libs/geodomain \
- && pip install -e libs/geospatial_core \
- && pip install -e libs/data_engine \
- && pip install -e libs/geolearn \
- && pip install -e libs/geomemory \
- && pip install -e libs/geoagent \
- && pip install -e server
+# Non-editable install of all 6 libs + gateway into /install in a single resolve
+# so declared deps (incl. rio-tiler, sqlite-vec, onnxruntime, matplotlib, STAC)
+# are installed once without editable source links.
+# Pin scikit-learn<1.10 because libs/geolearn still imports
+# PassiveAggressiveClassifier (removed in scikit-learn 1.10.0).
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip \
+ && pip install --prefix=/install \
+      "scikit-learn>=1.3,<1.10" \
+      ./libs/geodomain \
+      ./libs/geospatial_core \
+      ./libs/data_engine \
+      ./libs/geolearn \
+      ./libs/geomemory \
+      ./libs/geoagent \
+      ./server
+
+FROM python:3.12-slim AS slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/home/geomind \
+    GEOMIND_WORKSPACE=/workspace \
+    HF_HOME=/workspace/.cache/hf \
+    MPLCONFIGDIR=/tmp/mpl \
+    GEOMEMORY_LLM_API_KEY=""
+
+WORKDIR /app
+
+# rasterio/pyogrio wheels link against system libexpat.so.1 at runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libexpat1 \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /install /usr/local
+
+RUN groupadd -g 10001 geomind \
+ && useradd -m -u 10001 -g 10001 -s /usr/sbin/nologin geomind \
+ && mkdir -p /workspace/.cache/hf /tmp/mpl \
+ && chown -R 10001:10001 /workspace /tmp/mpl /home/geomind
+
+USER geomind
 
 EXPOSE 8000
 
-ENV GEOFOND_WORKSPACE=/workspace \
-    GEOMEMORY_LLM_API_KEY="" \
-    PYTHONPATH=/app/server/src:/app/libs/geomemory/src:/app/libs/geoagent/src
-
 # Single worker per SPEC (SQLite single writer). Bind loopback by default;
-# compose opts into 0.0.0.0 because container port mapping provides isolation.
-CMD ["sh", "-c", "uvicorn geofront_api.main:app --host \"${GEOMIND_BIND:-127.0.0.1}\" --port \"${GEOMIND_PORT:-8000}\" --workers 1"]
+# compose sets GEOMIND_BIND=0.0.0.0 inside the bridge network while publishing
+# host ports on 127.0.0.1 only.
+CMD ["sh", "-c", "exec uvicorn geofront_api.main:app --host \"${GEOMIND_BIND:-127.0.0.1}\" --port \"${GEOMIND_PORT:-8000}\" --workers 1"]
