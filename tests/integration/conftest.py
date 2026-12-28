@@ -42,22 +42,39 @@ class DeterministicLLMBackend:
 
 @pytest.fixture(autouse=True)
 def _isolate_geofront_state(tmp_path: Path) -> Iterator[None]:
-    state_path = tmp_path / "active_workspace"
-    old_state = os.environ.get("GEOFONT_STATE_PATH")
-    old_provider = os.environ.get("GEOMEMORY_EMBEDDING_PROVIDER")
-    os.environ["GEOFONT_STATE_PATH"] = str(state_path)
+    state_path = str(tmp_path / "active_workspace")
+    ws_root = str(tmp_path)
+    watched = (
+        "GEOMIND_WORKSPACE",
+        "GEOFOND_WORKSPACE",
+        "GEOMIND_STATE_PATH",
+        "GEOFONT_STATE_PATH",
+        "GEOMIND_AUTH",
+        "GEOMIND_BIND",
+        "GEOMIND_API_TOKEN",
+        "GEOMIND_ADMIN_TOKEN",
+        "GEOMIND_ALLOW_INSECURE_BIND",
+        "GEOMEMORY_EMBEDDING_PROVIDER",
+    )
+    saved = {key: os.environ.get(key) for key in watched}
+    os.environ["GEOMIND_WORKSPACE"] = ws_root
+    os.environ.pop("GEOFOND_WORKSPACE", None)
+    os.environ["GEOMIND_STATE_PATH"] = state_path
+    os.environ["GEOFONT_STATE_PATH"] = state_path
+    os.environ["GEOMIND_BIND"] = "127.0.0.1"
+    os.environ.pop("GEOMIND_AUTH", None)
+    os.environ.pop("GEOMIND_API_TOKEN", None)
+    os.environ.pop("GEOMIND_ADMIN_TOKEN", None)
+    os.environ.pop("GEOMIND_ALLOW_INSECURE_BIND", None)
     os.environ["GEOMEMORY_EMBEDDING_PROVIDER"] = "hashing"
     try:
         yield
     finally:
-        if old_state is None:
-            os.environ.pop("GEOFONT_STATE_PATH", None)
-        else:
-            os.environ["GEOFONT_STATE_PATH"] = old_state
-        if old_provider is None:
-            os.environ.pop("GEOMEMORY_EMBEDDING_PROVIDER", None)
-        else:
-            os.environ["GEOMEMORY_EMBEDDING_PROVIDER"] = old_provider
+        for key, old in saved.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
 
 
 @pytest.fixture()

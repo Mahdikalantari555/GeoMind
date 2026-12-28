@@ -5,9 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import stat
-import sys
 
 import pytest
 
@@ -90,13 +87,30 @@ def test_discovery_without_a_key_does_not_call_the_provider(tmp_path, monkeypatc
     assert "key" in str(exc.value).lower()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are not enforceable on NTFS; os.stat always reports 0666 there")
-def test_persisted_secrets_are_not_world_readable(tmp_path):
+def test_persisted_secrets_are_not_world_readable(client, open_ws):
+    """Plaintext .geofront/secrets.json persistence is disabled (061d624)."""
     from geofront_api.routers import workspace as ws_router
+    from geofront_api.state import get_state
 
-    ws_router._save_persisted_secrets(tmp_path, {"GEOMEMORY_LLM_API_KEY": "synthetic-key"})
-    mode = stat.S_IMODE(os.stat(ws_router._secrets_path(tmp_path)).st_mode)
-    assert mode & 0o077 == 0
+    assert not hasattr(ws_router, "_save_persisted_secrets")
+    assert not hasattr(ws_router, "_load_persisted_secrets")
+
+    ws_path = get_state().require_workspace().path
+    secrets_file = ws_router._secrets_path(ws_path)
+    resp = client.put(
+        "/api/v1/workspace/settings",
+        json={"persist_secrets": True, "llm_api_key": "synthetic-key"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "persist_secrets_disabled"
+    assert not secrets_file.exists()
+
+    # Legacy file cleanup when persist_secrets=False
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    secrets_file.write_text(json.dumps({"GEOMEMORY_LLM_API_KEY": "legacy-key"}), encoding="utf-8")
+    resp2 = client.put("/api/v1/workspace/settings", json={"persist_secrets": False})
+    assert resp2.status_code == 200
+    assert not secrets_file.exists()
 
 
 def test_plaintext_provider_base_is_only_allowed_on_loopback():

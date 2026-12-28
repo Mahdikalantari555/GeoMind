@@ -43,7 +43,7 @@ class TestEval:
         assert resp.status_code == 409
 
     def test_missing_benchmark_404(self, client: TestClient, open_ws: None) -> None:
-        resp = client.post("/api/v1/eval/run", json={"benchmark_path": "/nope.jsonl"})
+        resp = client.post("/api/v1/eval/run", json={"benchmark_path": "nope.jsonl"})
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "eval_file_not_found"
 

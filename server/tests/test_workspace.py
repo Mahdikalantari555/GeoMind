@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,23 +11,12 @@ from geofront_api.state import reset_state
 
 
 @pytest.fixture()
-def client(tmp_path: pytest.PathFactory) -> TestClient:
-    import os
-
-    state_path = tmp_path / "active_workspace"
-    old = os.environ.get("GEOFONT_STATE_PATH")
-    os.environ["GEOFONT_STATE_PATH"] = str(state_path)
-    try:
-        reset_state()
-        app = create_app()
-        with TestClient(app) as c:
-            yield c
-    finally:
-        if old is None:
-            os.environ.pop("GEOFONT_STATE_PATH", None)
-        else:
-            os.environ["GEOFONT_STATE_PATH"] = old
-        reset_state()
+def client() -> Iterator[TestClient]:
+    reset_state()
+    app = create_app()
+    with TestClient(app) as c:
+        yield c
+    reset_state()
 
 
 @pytest.fixture()
@@ -260,13 +250,14 @@ class TestSecrets:
         resp = client.put("/api/v1/workspace/settings", json={"llm_context_window": 2000001})
         assert resp.status_code == 422
 
-    def test_persist_secrets_roundtrip(self, client: TestClient, ws_path: str) -> None:
-        import os
+    def test_persist_secrets_roundtrip(
+        self, client: TestClient, ws_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from pathlib import Path
 
-        from geofront_api.routers.workspace import _open_workspace_path
         from geofront_api.state import get_state
 
+        monkeypatch.delenv("GEOMEMORY_LLM_API_KEY", raising=False)
         client.post("/api/v1/workspace/create", json={"path": ws_path})
         resp = client.put(
             "/api/v1/workspace/settings",
@@ -275,25 +266,25 @@ class TestSecrets:
                 "llm_api_key": "sk-secret-test-123",
             },
         )
-        assert resp.status_code == 200
-        assert resp.json()["persist_secrets"] is True
-        assert os.environ.get("GEOMEMORY_LLM_API_KEY") == "sk-secret-test-123"
+        assert resp.status_code == 400
+        assert resp.json()["error"]["code"] == "persist_secrets_disabled"
+        # Key must not have been written to env or disk when persist_secrets=True fails
+        assert "GEOMEMORY_LLM_API_KEY" not in os.environ
 
-        # Verify secrets file exists
         actual_ws_path = get_state().workspace_path
         assert actual_ws_path is not None
         secrets_file = Path(actual_ws_path) / ".geofront" / "secrets.json"
-        assert secrets_file.is_file()
-        assert "sk-secret-test-123" in secrets_file.read_text()
+        assert not secrets_file.exists()
 
-        # Simulate restart by clearing env var and re-opening workspace
-        os.environ.pop("GEOMEMORY_LLM_API_KEY", None)
+        # Legacy .geofront/secrets.json must never be loaded on workspace reopen
+        secrets_file.parent.mkdir(parents=True, exist_ok=True)
+        secrets_file.write_text('{"GEOMEMORY_LLM_API_KEY": "sk-secret-test-123"}', encoding="utf-8")
+        assert client.post("/api/v1/workspace/close").status_code == 200
+        reopen = client.post("/api/v1/workspace/open", json={"path": str(actual_ws_path)})
+        assert reopen.status_code == 200
         assert "GEOMEMORY_LLM_API_KEY" not in os.environ
 
-        _open_workspace_path(str(actual_ws_path))
-        assert os.environ.get("GEOMEMORY_LLM_API_KEY") == "sk-secret-test-123"
-
-        # Disabling persist_secrets removes secrets file
+        # Explicit persist_secrets=False cleans up any legacy secrets.json
         resp2 = client.put("/api/v1/workspace/settings", json={"persist_secrets": False})
         assert resp2.status_code == 200
         assert not secrets_file.exists()
@@ -305,8 +296,10 @@ class TestWorkspaceSuggestions:
     ) -> None:
         empty_root = tmp_path / "empty_workspaces"
         empty_root.mkdir()
-        old = os.environ.get("GEOFOND_WORKSPACE")
-        os.environ["GEOFOND_WORKSPACE"] = str(empty_root)
+        old_geomind = os.environ.get("GEOMIND_WORKSPACE")
+        old_geofond = os.environ.get("GEOFOND_WORKSPACE")
+        os.environ["GEOMIND_WORKSPACE"] = str(empty_root)
+        os.environ.pop("GEOFOND_WORKSPACE", None)
         try:
             resp = client.get("/api/v1/workspace/suggestions")
             assert resp.status_code == 200
@@ -314,10 +307,14 @@ class TestWorkspaceSuggestions:
             assert body["suggestions"] == []
             assert body["root"] == str(empty_root.resolve())
         finally:
-            if old is None:
+            if old_geomind is None:
+                os.environ.pop("GEOMIND_WORKSPACE", None)
+            else:
+                os.environ["GEOMIND_WORKSPACE"] = old_geomind
+            if old_geofond is None:
                 os.environ.pop("GEOFOND_WORKSPACE", None)
             else:
-                os.environ["GEOFOND_WORKSPACE"] = old
+                os.environ["GEOFOND_WORKSPACE"] = old_geofond
 
     def test_suggestions_lists_existing_workspaces(
         self, client: TestClient, tmp_path: pytest.PathFactory
@@ -338,8 +335,10 @@ class TestWorkspaceSuggestions:
         # A non-workspace dir should be ignored
         (root / "not_a_workspace").mkdir()
 
-        old = os.environ.get("GEOFOND_WORKSPACE")
-        os.environ["GEOFOND_WORKSPACE"] = str(root)
+        old_geomind = os.environ.get("GEOMIND_WORKSPACE")
+        old_geofond = os.environ.get("GEOFOND_WORKSPACE")
+        os.environ["GEOMIND_WORKSPACE"] = str(root)
+        os.environ.pop("GEOFOND_WORKSPACE", None)
         try:
             resp = client.get("/api/v1/workspace/suggestions")
             assert resp.status_code == 200
@@ -350,10 +349,14 @@ class TestWorkspaceSuggestions:
             assert str((root / "beta" / "Beta").resolve()) in paths
             assert str((root / "not_a_workspace").resolve()) not in paths
         finally:
-            if old is None:
+            if old_geomind is None:
+                os.environ.pop("GEOMIND_WORKSPACE", None)
+            else:
+                os.environ["GEOMIND_WORKSPACE"] = old_geomind
+            if old_geofond is None:
                 os.environ.pop("GEOFOND_WORKSPACE", None)
             else:
-                os.environ["GEOFOND_WORKSPACE"] = old
+                os.environ["GEOFOND_WORKSPACE"] = old_geofond
 
 
 def test_failed_switch_preserves_open_workspace(client, open_ws, tmp_path):

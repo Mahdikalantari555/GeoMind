@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -10,23 +11,12 @@ from geofront_api.state import reset_state
 
 
 @pytest.fixture()
-def client(tmp_path: Path) -> TestClient:
-    import os
-
-    state_path = tmp_path / "active_workspace"
-    old = os.environ.get("GEOFONT_STATE_PATH")
-    os.environ["GEOFONT_STATE_PATH"] = str(state_path)
-    try:
-        reset_state()
-        app = create_app()
-        with TestClient(app) as c:
-            yield c
-    finally:
-        if old is None:
-            os.environ.pop("GEOFONT_STATE_PATH", None)
-        else:
-            os.environ["GEOFONT_STATE_PATH"] = old
-        reset_state()
+def client() -> Iterator[TestClient]:
+    reset_state()
+    app = create_app()
+    with TestClient(app) as c:
+        yield c
+    reset_state()
 
 
 @pytest.fixture()
@@ -39,14 +29,15 @@ class TestEvalRouter:
         client.post("/api/v1/workspace/create", json={"path": ws_path})
         resp = client.post(
             "/api/v1/eval/run",
-            json={"benchmark_path": "/nonexistent/bench.jsonl"},
+            json={"benchmark_path": "nonexistent/bench.jsonl"},
         )
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == "eval_file_not_found"
 
-    def test_eval_enqueues_background_job_202(self, client: TestClient, ws_path: str, tmp_path: Path) -> None:
-        client.post("/api/v1/workspace/create", json={"path": ws_path})
-        bench_file = tmp_path / "bench.jsonl"
+    def test_eval_enqueues_background_job_202(self, client: TestClient, ws_path: str) -> None:
+        created = client.post("/api/v1/workspace/create", json={"path": ws_path})
+        ws_root = Path(created.json()["path"])
+        bench_file = ws_root / "bench.jsonl"
         bench_file.write_text('{"question": "test", "relevant_assets": []}\n')
 
         resp = client.post(

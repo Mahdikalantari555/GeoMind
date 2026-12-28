@@ -32,16 +32,40 @@ __all__ = ["create_workspace", "make_collection", "wait_job", "open_ws", "client
 
 @pytest.fixture(autouse=True)
 def _isolate_geofront_state(tmp_path: Path) -> Iterator[None]:
-    state_path = tmp_path / "active_workspace"
-    old = os.environ.get("GEOFONT_STATE_PATH")
-    os.environ["GEOFONT_STATE_PATH"] = str(state_path)
+    state_path = str(tmp_path / "active_workspace")
+    ws_root = str(tmp_path)
+    watched = (
+        "GEOMIND_WORKSPACE",
+        "GEOFOND_WORKSPACE",
+        "GEOMIND_STATE_PATH",
+        "GEOFONT_STATE_PATH",
+        "GEOMIND_AUTH",
+        "GEOMIND_BIND",
+        "GEOMIND_API_TOKEN",
+        "GEOMIND_ADMIN_TOKEN",
+        "GEOMIND_ALLOW_INSECURE_BIND",
+    )
+    saved = {key: os.environ.get(key) for key in watched}
+    os.environ["GEOMIND_WORKSPACE"] = ws_root
+    os.environ.pop("GEOFOND_WORKSPACE", None)
+    os.environ["GEOMIND_STATE_PATH"] = state_path
+    os.environ["GEOFONT_STATE_PATH"] = state_path
+    os.environ["GEOMIND_BIND"] = "127.0.0.1"
+    # Pop GEOMIND_AUTH alongside token vars so auth is off by default, while
+    # tests that set GEOMIND_API_TOKEN via monkeypatch (e.g. test_security_fixes.py)
+    # still enable auth without having to override GEOMIND_AUTH="off".
+    os.environ.pop("GEOMIND_AUTH", None)
+    os.environ.pop("GEOMIND_API_TOKEN", None)
+    os.environ.pop("GEOMIND_ADMIN_TOKEN", None)
+    os.environ.pop("GEOMIND_ALLOW_INSECURE_BIND", None)
     try:
         yield
     finally:
-        if old is None:
-            os.environ.pop("GEOFONT_STATE_PATH", None)
-        else:
-            os.environ["GEOFONT_STATE_PATH"] = old
+        for key, old in saved.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
 
 
 @pytest.fixture()

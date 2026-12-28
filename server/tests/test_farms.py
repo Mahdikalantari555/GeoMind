@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -11,23 +12,12 @@ from geofront_api.state import reset_state
 
 
 @pytest.fixture()
-def client(tmp_path: Path) -> TestClient:
-    import os
-
-    state_path = tmp_path / "active_workspace"
-    old = os.environ.get("GEOFONT_STATE_PATH")
-    os.environ["GEOFONT_STATE_PATH"] = str(state_path)
-    try:
-        reset_state()
-        app = create_app()
-        with TestClient(app) as c:
-            yield c
-    finally:
-        if old is None:
-            os.environ.pop("GEOFONT_STATE_PATH", None)
-        else:
-            os.environ["GEOFONT_STATE_PATH"] = old
-        reset_state()
+def client() -> Iterator[TestClient]:
+    reset_state()
+    app = create_app()
+    with TestClient(app) as c:
+        yield c
+    reset_state()
 
 
 @pytest.fixture()
