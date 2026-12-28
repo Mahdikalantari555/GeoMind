@@ -74,6 +74,12 @@ async def build_index(space_id: str | None = None) -> dict[str, object]:
     async with get_state().write_lock:
         try:
             await run_in_threadpool(ws.build_index, target_space)
+        except (ImportError, ModuleNotFoundError) as exc:
+            raise GeoFrontError(
+                code="vector_backend_unavailable",
+                message=f"Vector index backend unavailable: {exc}",
+                status_code=503,
+            ) from exc
         except GeoMemoryError as exc:
             raise GeoFrontError(code="index_build_failed", message=str(exc)) from exc
     return {"status": "built", "space_id": target_space}
@@ -88,6 +94,12 @@ async def rebuild_index(space_id: str | None = None) -> dict[str, object]:
     async with get_state().write_lock:
         try:
             await run_in_threadpool(ws.rebuild_index, target_space)
+        except (ImportError, ModuleNotFoundError) as exc:
+            raise GeoFrontError(
+                code="vector_backend_unavailable",
+                message=f"Vector index backend unavailable: {exc}",
+                status_code=503,
+            ) from exc
         except GeoMemoryError as exc:
             raise GeoFrontError(code="index_rebuild_failed", message=str(exc)) from exc
     return {"status": "rebuilt", "space_id": target_space}
