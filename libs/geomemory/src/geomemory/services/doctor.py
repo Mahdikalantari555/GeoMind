@@ -174,7 +174,15 @@ def probe_llm_reachability(
         api_key = os.environ.get(key_env, "")
     api_key = api_key or ""
 
-    if eff_provider == "api":
+    if settings is not None and settings.offline and eff_provider in ("api", "custom"):
+        return {
+            "reachable": False,
+            "latency_ms": None,
+            "error": "Workspace is offline; outbound LLM probe skipped",
+            "status_code": None,
+        }
+
+    if eff_provider in ("api", "custom"):
         if not api_key:
             return {
                 "reachable": False,
@@ -228,7 +236,7 @@ def probe_llm_reachability(
                 "status_code": None,
             }
 
-    if eff_provider == "llama-cpp":
+    if eff_provider in ("llamacpp", "llama-cpp"):
         model_path = getattr(settings, "model_path", None) if settings else None
         if model_path and Path(model_path).is_file():
             return {"reachable": True, "latency_ms": 0, "error": None, "status_code": 200}

@@ -180,7 +180,7 @@ class WorkspaceSettings(GeoMemoryModel):
     llm_provider: Literal["llamacpp", "api", "custom"] | None = None
     llm_api_base_url: str | None = None
     llm_api_key_env: str = "GEOMEMORY_LLM_API_KEY"
-    llm_model_id: str = "kilo-auto/free"
+    llm_model_id: str = ""
     llm_context_window: int = 32768
 
     # Embedding provider selection — canonical is ONNX (Xenova quantized).

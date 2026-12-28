@@ -52,7 +52,7 @@ class TestWorkspaceSettings:
         assert s.llm_provider is None
         assert s.llm_api_base_url is None
         assert s.llm_api_key_env == "GEOMEMORY_LLM_API_KEY"
-        assert s.llm_model_id == "kilo-auto/free"
+        assert s.llm_model_id == ""
         assert s.llm_context_window == 32768
 
     def test_llm_settings_roundtrip(self):

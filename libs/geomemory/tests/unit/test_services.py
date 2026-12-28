@@ -60,7 +60,7 @@ class TestDoctorLLMProvider:
         monkeypatch.delenv("GEOMEMORY_LLM_API_KEY", raising=False)
         info = doctor_llm_provider(WorkspaceSettings(name="ws"))
         assert info["provider"] is None
-        assert info["model_id"] == "kilo-auto/free"
+        assert info["model_id"] == ""
         assert info["key_env"] == "GEOMEMORY_LLM_API_KEY"
         assert info["key_set"] is False
         assert info["context_window"] == 32768

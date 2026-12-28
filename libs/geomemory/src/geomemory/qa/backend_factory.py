@@ -56,8 +56,15 @@ def build_llm_backend(
                 "Set it before using the API backend."
             )
         base_url = settings.llm_api_base_url or default_kilo_base_url()
+        model_id = settings.llm_model_id or (
+            "kilo-auto/free" if provider == "api" and not settings.llm_api_base_url else ""
+        )
+        if not model_id:
+            raise LLMBackendUnavailableError(
+                "No llm_model_id configured. Select a model in Settings before calling the LLM."
+            )
         backend: LLMBackend = ApiLLMBackend(
-            model_id=settings.llm_model_id,
+            model_id=model_id,
             api_base_url=base_url,
             api_key=api_key,
             context_window=context_window,
