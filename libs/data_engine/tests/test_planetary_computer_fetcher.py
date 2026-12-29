@@ -29,19 +29,20 @@ class TestPlanetaryComputerLandsatFetcher:
         assert fetcher.cache_dir is None
         assert fetcher.use_cache is True
     
-    def test_init_custom(self):
+    def test_init_custom(self, tmp_path: Path):
         """Test initialization with custom parameters."""
+        cache_dir = tmp_path / "cache"
         fetcher = PlanetaryComputerLandsatFetcher(
             collection="landsat-c2-l2",
             bands=['blue', 'green', 'red'],
             max_cloud_cover=50.0,
-            cache_dir="/tmp/cache",
+            cache_dir=str(cache_dir),
             use_cache=False
         )
         assert fetcher.collection == "landsat-c2-l2"
         assert fetcher.bands == ['blue', 'green', 'red']
         assert fetcher.max_cloud_cover == 50.0
-        assert fetcher.cache_dir == Path("/tmp/cache")
+        assert fetcher.cache_dir == cache_dir
         assert fetcher.use_cache is False
     
     def test_init_invalid_band(self):
@@ -177,10 +178,11 @@ class TestPlanetaryComputerLandsatFetcher:
         assert fetcher.cache_dir is None
         assert fetcher.use_cache is True
 
-    def test_cache_dir_custom(self):
+    def test_cache_dir_custom(self, tmp_path: Path):
         """Custom cache_dir is stored as a Path."""
-        fetcher = PlanetaryComputerLandsatFetcher(cache_dir="/tmp/cache", use_cache=False)
-        assert fetcher.cache_dir == Path("/tmp/cache")
+        cache_dir = tmp_path / "cache"
+        fetcher = PlanetaryComputerLandsatFetcher(cache_dir=str(cache_dir), use_cache=False)
+        assert fetcher.cache_dir == cache_dir
         assert fetcher.use_cache is False
     
     def _make_landsat_item(self, item_id="LC08_L2SP_166038_20230427_20230428_02_T1"):
