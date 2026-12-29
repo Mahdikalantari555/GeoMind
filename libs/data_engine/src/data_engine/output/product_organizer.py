@@ -353,7 +353,7 @@ class ProductOrganizer:
                     if np.issubdtype(data.dtype, np.floating):
                         valid = data[~np.isnan(data)]
                     else:
-                        valid = data[data != src.nodata] if src.nodata else data.flatten()
+                        valid = data[data != src.nodata] if src.nodata is not None else data.flatten()
 
                     if len(valid) > 0:
                         metadata['statistics'] = {

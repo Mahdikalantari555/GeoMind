@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from data_engine.energy_balance.sensible_heat_flux import (
     SensibleHeatFlux,
@@ -203,3 +204,162 @@ class TestRS02CalibrationAndAnchors:
         rejected_sparse, reason_sparse = cal._perform_scene_prevalidation(cube)
         assert rejected_sparse is True
         assert "QA coverage too low" in reason_sparse
+
+
+class TestRS05NoDataAndScaling:
+    def test_landsat_reader_masks_nodata_after_scaling_and_resets_per_load(
+        self, tmp_path
+    ) -> None:
+        import json
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        from data_engine.io.landsat_reader import LandsatReader
+
+        scene1 = tmp_path / "scene1"
+        scene1.mkdir()
+        for band, val, nodata in [("blue", 10000, 0), ("lwir11", 44178, 0)]:
+            data = np.array([[val, 0], [val, val]], dtype=np.uint16)
+            with rasterio.open(
+                scene1 / f"{band}.tif",
+                "w",
+                driver="GTiff",
+                height=2,
+                width=2,
+                count=1,
+                dtype="uint16",
+                crs="EPSG:32638",
+                transform=from_origin(0, 60, 30, 30),
+                nodata=nodata,
+            ) as dst:
+                dst.write(data, 1)
+        (scene1 / "MTL.json").write_text(
+            json.dumps(
+                {
+                    "item_id": "scene1",
+                    "datetime": "2023-04-27",
+                    "band_scaling": {
+                        "blue": {"scale": 2.75e-5, "offset": -0.2},
+                        "lwir11": {"scale": 0.00341802, "offset": 149.0},
+                    },
+                }
+            )
+        )
+
+        reader = LandsatReader(band_mapping={"blue": "blue.tif", "lwir11": "lwir11.tif"})
+        cube1 = reader.load(str(scene1))
+
+        blue = cube1.get("blue")
+        lwir = cube1.get("lwir11")
+        assert blue is not None and lwir is not None
+        # Pixel (0, 1) is DN=0 (nodata) -> must be NaN, never -0.2 or 149.0 K.
+        assert np.isnan(blue.values[0, 1])
+        assert np.isnan(lwir.values[0, 1])
+        assert np.isnan(blue.attrs["nodata"]) and blue.attrs["source_nodata"] == 0
+        np.testing.assert_allclose(blue.values[0, 0], 0.075, rtol=1e-5)
+        np.testing.assert_allclose(lwir.values[0, 0], 44178 * 0.00341802 + 149.0, rtol=1e-5)
+
+        # Second scene without band_scaling must NOT inherit scene1's scale/offset.
+        scene2 = tmp_path / "scene2"
+        scene2.mkdir()
+        for band in ("blue", "lwir11"):
+            with rasterio.open(
+                scene2 / f"{band}.tif",
+                "w",
+                driver="GTiff",
+                height=2,
+                width=2,
+                count=1,
+                dtype="float32",
+                crs="EPSG:32638",
+                transform=from_origin(0, 60, 30, 30),
+                nodata=-9999.0,
+            ) as dst:
+                dst.write(np.array([[0.25, -9999.0], [0.5, 0.75]], dtype=np.float32), 1)
+        (scene2 / "MTL.json").write_text(json.dumps({"item_id": "scene2", "datetime": "2023-05-01"}))
+
+        cube2 = reader.load(str(scene2))
+        blue2 = cube2.get("blue")
+        assert blue2 is not None
+        np.testing.assert_allclose(blue2.values[0, 0], 0.25, rtol=1e-6)
+        assert np.isnan(blue2.values[0, 1])
+
+    def test_emissivity_pv_preserves_nan_ndvi(self) -> None:
+        import xarray as xr
+
+        from data_engine.core.datacube import DataCube
+        from data_engine.surface.emissivity import EmissivityCalculator
+
+        cube = DataCube()
+        ndvi = xr.DataArray(np.array([[0.5, np.nan], [0.1, 0.8]]), dims=["y", "x"])
+        cube.add("ndvi", ndvi)
+        eps = EmissivityCalculator().compute_emissivity_pv(cube)
+        assert np.isnan(eps.values[0, 1])
+        assert np.isfinite(eps.values[0, 0])
+
+    def test_roughness_ndvi_preserves_nan_and_dataarray(self) -> None:
+        import xarray as xr
+
+        from data_engine.core.datacube import DataCube
+        from data_engine.surface.roughness import RoughnessCalculator
+
+        cube = DataCube()
+        ndvi = xr.DataArray(np.array([[-0.2, np.nan], [0.0, 0.5]]), dims=["y", "x"])
+        cube.add("ndvi", ndvi)
+        z0m = RoughnessCalculator(use_ndvi_method=True).compute_roughness_length(cube)
+        assert isinstance(z0m, xr.DataArray)
+        assert np.isnan(z0m.values[0, 1])
+        assert np.isfinite(z0m.values[0, 0])
+        assert np.isfinite(z0m.values[1, 1])
+
+    def test_product_organizer_excludes_zero_nodata(self, tmp_path) -> None:
+        import json
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        from data_engine.output.product_organizer import ProductOrganizer
+
+        tif = tmp_path / "product.tif"
+        with rasterio.open(
+            tif,
+            "w",
+            driver="GTiff",
+            height=2,
+            width=2,
+            count=1,
+            dtype="uint16",
+            crs="EPSG:32638",
+            transform=from_origin(0, 60, 30, 30),
+            nodata=0,
+        ) as dst:
+            dst.write(np.array([[0, 10], [20, 30]], dtype=np.uint16), 1)
+
+        organizer = ProductOrganizer(output_dir=str(tmp_path))
+        organizer._create_product_metadata(tif, "test_type")
+        meta = json.loads((tmp_path / "metadata" / "META_product.geojson").read_text())
+        stats = meta["statistics"]
+        assert stats["valid_pixels"] == 3
+        np.testing.assert_allclose(stats["min"], 10.0)
+        np.testing.assert_allclose(stats["mean"], 20.0)
+
+    def test_write_multiband_geotiff_sets_nodata_tag(self, tmp_path) -> None:
+        import rasterio
+        from rasterio.transform import from_origin
+
+        from data_engine.core.datacube import DataCube
+        from data_engine.output.writer import write_multiband_geotiff
+
+        cube = DataCube(crs="EPSG:32638", transform=from_origin(0, 60, 30, 30))
+        out = tmp_path / "multi.tif"
+        write_multiband_geotiff(
+            str(out),
+            {"ET_daily": np.array([[4.0, np.nan], [5.0, 6.0]], dtype=np.float32)},
+            cube,
+        )
+        with rasterio.open(out) as src:
+            assert src.nodata == -9999.0
+            arr = src.read(1)
+            assert arr[0, 1] == -9999.0
+            assert arr[0, 0] == pytest.approx(4.0)

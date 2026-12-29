@@ -167,35 +167,27 @@ class RoughnessCalculator:
 
             logger.info(f"Raw z0m range: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 
-            # Check for negative values and handle them
+            # Keep z0m as an xr.DataArray so downstream .where() works, and preserve NaN
             negative_mask = z0m < 0
-            if np.any(negative_mask):
-                logger.warning(f"Found {np.sum(negative_mask)} negative z0m values, setting to minimum")
-                z0m = np.where(negative_mask, self.z0m_min, z0m)
+            if bool(negative_mask.any()):
+                logger.warning(f"Found {int(negative_mask.sum())} negative z0m values, setting to minimum")
+                z0m = xr.where(negative_mask, self.z0m_min, z0m)
 
             logger.info(f"Final z0m range: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 
-            # Check for NaN values
-            nan_count = np.sum(np.isnan(z0m))
-            if nan_count > 0:
-                logger.warning(f"Found {nan_count} NaN z0m values, replacing with minimum")
-                z0m = np.where(np.isnan(z0m), self.z0m_min, z0m)
-
-            logger.info(f"Final z0m after NaN handling: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
-
             # Check for zero values
-            zero_count = np.sum(z0m == 0)
-            if zero_count > 0:
-                logger.warning(f"Found {zero_count} zero z0m values, replacing with minimum")
-                z0m = np.where(z0m == 0, self.z0m_min, z0m)
+            zero_mask = z0m == 0
+            if bool(zero_mask.any()):
+                logger.warning(f"Found {int(zero_mask.sum())} zero z0m values, replacing with minimum")
+                z0m = xr.where(zero_mask, self.z0m_min, z0m)
 
             logger.info(f"Final z0m after zero handling: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 
             # Check for very small values
             small_mask = (z0m > 0) & (z0m < 0.001)
-            if np.any(small_mask):
-                logger.warning(f"Found {np.sum(small_mask)} very small z0m values, replacing with minimum")
-                z0m = np.where(small_mask, self.z0m_min, z0m)
+            if bool(small_mask.any()):
+                logger.warning(f"Found {int(small_mask.sum())} very small z0m values, replacing with minimum")
+                z0m = xr.where(small_mask, self.z0m_min, z0m)
 
             logger.info(f"Final z0m after small value handling: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 

@@ -133,12 +133,14 @@ def write_multiband_geotiff(
     height, width = shapes[0]
     count = len(bands_dict)
 
+    nodata_value: float | int = -9999.0 if np.issubdtype(np.dtype(dtype), np.floating) else 0
+
     with rasterio.open(
         path, 'w', driver='GTiff', height=height, width=width, count=count,
-        dtype=dtype, crs=crs, transform=transform, compress=compression
+        dtype=dtype, crs=crs, transform=transform, compress=compression, nodata=nodata_value
     ) as dst:
         for idx, (band_name, data) in enumerate(bands_dict.items(), start=1):
-            dst.write(np.where(np.isnan(data), -9999.0, data).astype(dtype), idx)
+            dst.write(np.where(np.isnan(data), nodata_value, data).astype(dtype), idx)
             dst.set_band_description(idx, band_name)
         dst.update_tags(
             DATE=datetime.now().isoformat(),

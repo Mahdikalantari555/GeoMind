@@ -131,6 +131,9 @@ class LandsatReader:
 
         mtl_data = self._read_mtl(mtl_path)
 
+        # Reset scaling per load so band_scaling from a previous scene never leaks.
+        self._sync_scale_factors()
+
         # Apply per-band scale/offset persisted from STAC `raster:bands` (D-041).
         for band_name, scaling in (mtl_data.get('band_scaling') or {}).items():
             if band_name in self.SCALE_FACTORS and isinstance(scaling, dict):
@@ -362,20 +365,37 @@ class LandsatReader:
         logger.info(f"Scaling band {band_name}: scale={scale}, offset={offset}")
         logger.info(f"Input data range: min={np.nanmin(data):.6f}, max={np.nanmax(data):.6f}")
 
+        # Preserve attributes without mutating input DataArray metadata
+        attrs = dict(data.attrs)
+        nodata = attrs.get('nodata')
+
         # For QA/mask bands keep the integer values for bit operations; every
-        # other band is converted from DN to physical units (D-041).
+        # other band is converted from DN to physical units (D-041) with source
+        # nodata pixels masked to NaN so offsets never turn fill into valid values.
         if band_name in ['qa', 'qa_pixel', 'qa60', 'scl']:
             scaled_data = data.astype(np.uint16)
-        elif scale != 1.0 or offset != 0.0:
-            scaled_data = ((data.astype(np.float32) * scale) + offset).astype(np.float32)
-            logger.info(f"Applied DN→physical scaling to {band_name}")
         else:
-            scaled_data = data.astype(np.float32)
+            arr = data.astype(np.float32)
+            nodata_mask: xr.DataArray | None = None
+            if nodata is not None:
+                if isinstance(nodata, (float, np.floating)) and np.isnan(nodata):
+                    nodata_mask = np.isnan(arr)
+                else:
+                    nodata_mask = arr == np.float32(nodata)
+            if scale != 1.0 or offset != 0.0:
+                scaled_data = ((arr * scale) + offset).astype(np.float32)
+                logger.info(f"Applied DN→physical scaling to {band_name}")
+            else:
+                scaled_data = arr
+            if nodata_mask is not None:
+                scaled_data = scaled_data.where(~nodata_mask, np.nan).astype(np.float32)
+                attrs['source_nodata'] = nodata
+                attrs['nodata'] = np.nan
 
         logger.info(f"Output data range: min={np.nanmin(scaled_data):.6f}, max={np.nanmax(scaled_data):.6f}")
 
         # Preserve attributes
-        scaled_data.attrs = data.attrs
+        scaled_data.attrs = attrs
         scaled_data.attrs['scale_factor'] = scale
         scaled_data.attrs['add_offset'] = offset
 
