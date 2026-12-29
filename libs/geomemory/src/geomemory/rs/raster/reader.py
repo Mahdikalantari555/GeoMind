@@ -113,7 +113,7 @@ def _crs_string(crs: Any) -> str:
     to_string = getattr(crs, "to_string", None)
     if to_string is not None:
         value = to_string()
-        if value and "EPSG" in value.upper():
+        if isinstance(value, str) and "EPSG" in value.upper():
             return value.upper()
     return "EPSG:4326"
 
@@ -126,7 +126,8 @@ def _wgs84_bounds(crs: str, bounds: tuple[float, float, float, float]) -> tuple[
         from rasterio.warp import transform_bounds
     except ImportError:  # pragma: no cover - optional dependency
         return bounds
-    return tuple(float(v) for v in transform_bounds(crs, "EPSG:4326", *bounds))
+    left, bottom, right, top = transform_bounds(crs, "EPSG:4326", *bounds)
+    return (float(left), float(bottom), float(right), float(top))
 
 
 def _transform_list(transform: Any) -> list[float]:

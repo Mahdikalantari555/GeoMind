@@ -137,7 +137,20 @@ disable_error_code = ["import-untyped"]
 exclude = ["tests/", "scripts/", "apps/", ".worktrees/"]
 # Known untyped third-party libs — suppress import-not-found noise
 [[tool.mypy.overrides]]
-module = ["sqlite_vec.*", "onnxruntime.*", "tokenizers", "pymupdf", "qdrant_client.*", "llama_cpp.*"]
+module = [
+    "sqlite_vec.*",
+    "onnxruntime.*",
+    "tokenizers",
+    "pymupdf",
+    "qdrant_client.*",
+    "llama_cpp.*",
+    "streamlit.*",
+    "lancedb",
+    "docx",
+    "opendataloader_pdf",
+    "olmoearth_pretrain_minimal",
+    "olmoearth_pretrain_minimal.*",
+]
 ignore_missing_imports = true
 
 [tool.coverage.run]

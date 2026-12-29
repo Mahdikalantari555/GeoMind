@@ -115,7 +115,7 @@ class OnnxTextEmbedder:
         if self._session is not None and self._tokenizer is not None:
             return self._session, self._tokenizer
         try:
-            import onnxruntime as ort  # type: ignore[import-untyped]
+            import onnxruntime as ort
             from tokenizers import Tokenizer
         except ImportError as exc:
             raise ImportError(

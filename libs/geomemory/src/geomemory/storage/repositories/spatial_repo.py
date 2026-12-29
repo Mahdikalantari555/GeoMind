@@ -90,6 +90,8 @@ class SpatialRepository:
         cur = self.conn.execute(
             "INSERT INTO spatial_entity (entity_id) VALUES (?)", (entity_id,)
         )
+        if cur.lastrowid is None:
+            raise RuntimeError(f"Failed to insert spatial_entity for {entity_id!r}")
         return int(cur.lastrowid)
 
     def _entities(self, rowids: list[int]) -> list[str]:

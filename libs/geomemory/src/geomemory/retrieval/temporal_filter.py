@@ -25,15 +25,14 @@ def _hit_in_range(hit: SearchHit, temporal: TemporalFilter) -> bool:
 def _field_value(hit: SearchHit, field: str) -> str | None:
     """Resolve the timestamp value for a temporal field from hit metadata."""
     if field == "acquired_at":
-        return hit.metadata.get("spatial", {}).get("acquired_at")
-    if field == "observed_at":
+        spatial = hit.metadata.get("spatial")
+        value = spatial.get("acquired_at") if isinstance(spatial, dict) else None
+    elif field == "observed_at":
         observation = hit.metadata.get("observation")
-        if isinstance(observation, dict):
-            return observation.get("observed_at")
-        return None
-    if field in ("published_at", "ingested_at"):
-        return hit.metadata.get(field)
-    return hit.metadata.get(field)
+        value = observation.get("observed_at") if isinstance(observation, dict) else None
+    else:
+        value = hit.metadata.get(field)
+    return value if isinstance(value, str) else None
 
 
 def parse_timestamp(value: Any) -> datetime | None:

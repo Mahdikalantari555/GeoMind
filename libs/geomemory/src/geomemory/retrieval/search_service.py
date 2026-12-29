@@ -85,6 +85,16 @@ class SearchService:
             modality_weight=modality_weight,
         )
 
+        request_mode: Literal["sparse", "dense", "hybrid"]
+        if mode == "sparse":
+            request_mode = "sparse"
+        elif mode == "dense":
+            request_mode = "dense"
+        else:
+            request_mode = "hybrid"
+        request_fusion: Literal["rrf", "linear"] = (
+            "linear" if mode == "linear" and effective_modalities == "both" else "rrf"
+        )
         groups: list[list[SearchHit]] = []
         weights: list[float] = []
         for backend in active_backends:
@@ -94,7 +104,8 @@ class SearchService:
                 filters=filters,
                 top_k=top_k,
                 top_n=top_n,
-                mode=mode,
+                mode=request_mode,
+                fusion=request_fusion,
                 modalities=effective_modalities,
                 modality_weight=modality_weight,
             )

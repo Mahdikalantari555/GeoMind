@@ -28,7 +28,9 @@ class PdfLoader:
             return
 
         try:
-            doc = pymupdf.open(stream=raw, filetype="pdf")
+            # pymupdf 2.2 ships incomplete py.typed stubs (Document.__init__/__iter__/close untyped).
+            pymupdf_mod: Any = pymupdf
+            doc: Any = pymupdf_mod.open(stream=raw, filetype="pdf")
         except Exception as exc:
             # pymupdf is installed but the stream is not a readable PDF
             # (e.g. FileDataError). Degrade to the raw-text fallback.

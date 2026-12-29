@@ -37,7 +37,7 @@ class QdrantBackend:
     def _client_or_raise(self) -> Any:
         if self._client is None:
             try:
-                from qdrant_client import QdrantClient  # type: ignore[import-not-found]
+                from qdrant_client import QdrantClient
             except ImportError as exc:
                 raise ImportError(
                     "The qdrant vector backend requires the optional `qdrant-client` "
@@ -47,7 +47,7 @@ class QdrantBackend:
         return self._client
 
     def _ensure_collection(self, dimension: int) -> None:
-        from qdrant_client.http import models as rest  # type: ignore[import-not-found]
+        from qdrant_client.http import models as rest
 
         client = self._client_or_raise()
         existing = {c.name for c in client.get_collections().collections}

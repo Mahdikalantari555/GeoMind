@@ -21,7 +21,7 @@ class StorageBackend(Protocol):
     space_id: str
 
     def upsert(
-        self, records: list[IndexRecord], embeddings: np.ndarray | None = None
+        self, records: list[IndexRecord], *, embeddings: np.ndarray | None = None
     ) -> None:
         """Insert or replace records with their embedding vectors."""
         ...
@@ -39,7 +39,7 @@ class StorageBackend(Protocol):
         ...
 
     @classmethod
-    def load(cls, path: str | Path, space_id: str | None = None) -> StorageBackend:
+    def load(cls, path: str | Path, /, *, space_id: str | None = None) -> StorageBackend:
         """Load a persisted index from a directory."""
         ...
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from geomemory.core.models import SourceRef, WorkspaceSettings
 from geomemory.core.plugin_registry import LoaderRegistry
 from geomemory.ingest.loaders.base import Loader, java_available, mime_for_path
@@ -76,30 +78,39 @@ def get_loader(source: SourceRef, registry: LoaderRegistry | None = None) -> Loa
     registry = registry or default_registry()
     if source.path is not None:
         mime = mime_for_path(source.path)
-        loader = registry.get(mime)
+        loader = cast(Loader | None, registry.get(mime))
         if loader is not None:
             return loader
         # Extension-based fallback for loaders not keyed by mime.
         suffix = source.path.lower()
         if suffix.endswith((".py", ".js", ".mjs", ".gee")):
-            return registry.get("text/x-python") or registry.get("text/javascript")
+            return cast(
+                Loader | None,
+                registry.get("text/x-python") or registry.get("text/javascript"),
+            )
         if suffix.endswith(".ipynb"):
-            return registry.get("application/x-ipynb+json")
+            return cast(Loader | None, registry.get("application/x-ipynb+json"))
         if suffix.endswith(".pdf"):
-            return registry.get("application/pdf")
+            return cast(Loader | None, registry.get("application/pdf"))
         if suffix.endswith(".docx"):
-            return registry.get(
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            return cast(
+                Loader | None,
+                registry.get(
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                ),
             )
         if suffix.endswith((".tif", ".tiff")):
-            return registry.get("image/tiff") or registry.get("image/geotiff")
+            return cast(
+                Loader | None,
+                registry.get("image/tiff") or registry.get("image/geotiff"),
+            )
         if suffix.endswith((".geojson", ".gpkg")):
-            return registry.get("application/geo+json")
+            return cast(Loader | None, registry.get("application/geo+json"))
         if suffix.endswith(".shp"):
-            return registry.get("application/x-shp")
+            return cast(Loader | None, registry.get("application/x-shp"))
     for loader in registry.all().values():
         if loader.supports(source):
-            return loader
+            return cast(Loader, loader)
     return None
 
 

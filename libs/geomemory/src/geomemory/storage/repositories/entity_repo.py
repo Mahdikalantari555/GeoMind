@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import TypeAdapter
 
 from geomemory.core.models import Entity
 from geomemory.storage.repositories.base import BaseRepository
+
+EntityKind = Literal["concept", "location", "sensor", "product", "stress_type", "metric"]
+_ENTITY_KIND_ADAPTER: TypeAdapter[EntityKind] = TypeAdapter(EntityKind)
 
 
 class EntityRepository(BaseRepository[Entity]):
@@ -42,7 +47,13 @@ class EntityRepository(BaseRepository[Entity]):
         ).fetchone()
         if row is not None:
             return self._load(row)
-        entity = Entity(name=name, kind=kind, workspace_id=workspace_id, evidence_id=evidence_id)
+        validated_kind = _ENTITY_KIND_ADAPTER.validate_python(kind)
+        entity = Entity(
+            name=name,
+            kind=validated_kind,
+            workspace_id=workspace_id,
+            evidence_id=evidence_id,
+        )
         return self.create(entity)
 
     def list_by_kind(self, kind: str, *, workspace_id: str | None = None, limit: int = 100) -> list[Entity]:

@@ -41,7 +41,7 @@ def _safe_table(space_id: str) -> str:
 def _ensure_vec_loaded(conn: sqlite3.Connection) -> None:
     """Load the sqlite-vec extension into conn; raise if unavailable."""
     try:
-        import sqlite_vec  # type: ignore[import-untyped]
+        import sqlite_vec
     except ImportError as exc:
         raise ImportError(
             "sqlite-vec backend requires the `sqlite-vec` package. "
@@ -147,7 +147,7 @@ class SqliteVecBackend:
             if arr.shape[0] == 0:
                 raise ValueError("empty embedding vector")
             raise ValueError(f"embedding dimension {len(arr)} != backend dimension {self.dimension}")
-        return sqlite_vec.serialize_float32(arr.tolist())
+        return bytes(sqlite_vec.serialize_float32(arr.tolist()))
 
     # ── RetrievalBackend protocol ────────────────────────────────────────
 

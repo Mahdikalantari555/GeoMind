@@ -204,7 +204,10 @@ class BaselineStore:
         baseline_path = self.baselines_dir / f"{dataset}.json"
         if not baseline_path.is_file():
             return None
-        return _load(baseline_path)
+        data = _load(baseline_path)
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected JSON object in {baseline_path}")
+        return data
 
     def list_datasets(self) -> list[dict[str, Any]]:
         """Return all pinned baselines as ``[{dataset, timestamp, path}]``."""

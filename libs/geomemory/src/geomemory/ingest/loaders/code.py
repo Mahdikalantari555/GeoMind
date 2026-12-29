@@ -30,7 +30,7 @@ class CodeLoader:
         raw = source_bytes(source)
         text = raw.decode("utf-8", errors="replace")
         title = source.path.split("/")[-1] if source.path else "Untitled"
-        mime = "text/x-python" if source.path.endswith(".py") else "text/javascript"
+        mime = "text/x-python" if source.path and source.path.endswith(".py") else "text/javascript"
 
         units: list[dict[str, str | int | None]] = []
         units = _parse_python(text) if mime == "text/x-python" else _parse_js(text)

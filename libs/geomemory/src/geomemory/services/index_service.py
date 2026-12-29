@@ -389,7 +389,7 @@ class IndexService:
             return LlamaCppTextEmbedder(model_path)
         return HashingTextEmbedder()
 
-    def _qdrant_backend(self, space_id: str):  # type: ignore[no-untyped-def]
+    def _qdrant_backend(self, space_id: str) -> StorageBackend:
         """Lazily import and construct the Qdrant backend for a space."""
         try:
             from geomemory.index.qdrant_backend import QdrantBackend

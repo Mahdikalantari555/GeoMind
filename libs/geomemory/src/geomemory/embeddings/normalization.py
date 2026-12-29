@@ -22,4 +22,4 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Return the cosine similarity between two (N, D) arrays (row-wise)."""
     a_n = l2_normalize(a)
     b_n = l2_normalize(b)
-    return np.sum(a_n * b_n, axis=1)
+    return np.asarray(np.sum(a_n * b_n, axis=1))

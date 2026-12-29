@@ -40,13 +40,13 @@ class OpenDataLoaderPdf:
 
         input_path, tmpdir = self._materialize(source)
         try:
+            output_dir = Path(tmpdir.name) if tmpdir is not None else Path(input_path).parent
             opendataloader_pdf.convert(
                 input_path=str(input_path),
                 format="json",
-                output_dir=tmpdir or str(Path(input_path).parent),
+                output_dir=str(output_dir),
                 quiet=True,
             )
-            output_dir = Path(tmpdir) if tmpdir else Path(input_path).parent
             json_files = list(output_dir.glob("*.json"))
             if not json_files:
                 raise RuntimeError("OpenDataLoader produced no JSON output for the PDF")

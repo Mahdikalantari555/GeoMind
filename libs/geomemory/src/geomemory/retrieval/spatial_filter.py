@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from collections.abc import Sequence
 
 from geomemory.core.models import SearchHit, SpatialFilter
 from geomemory.storage.repositories.spatial_repo import SpatialRepository
@@ -67,7 +68,7 @@ def _intersects(query: tuple[float, float, float, float], hit: list[float]) -> b
     return not (query[2] < hit[0] or query[0] > hit[2] or query[3] < hit[1] or query[1] > hit[3])
 
 
-def _within(outer: tuple[float, float, float, float], inner: list[float]) -> bool:
+def _within(outer: Sequence[float], inner: Sequence[float]) -> bool:
     return (
         outer[0] <= inner[0]
         and outer[1] <= inner[1]

@@ -115,7 +115,7 @@ def footprint_wkb_hex(bbox: list[float]) -> str | None:
     except ImportError:  # pragma: no cover - optional dependency
         return None
     min_lon, min_lat, max_lon, max_lat = bbox
-    return wkb.dumps(box(min_lon, min_lat, max_lon, max_lat), hex=True)
+    return str(wkb.dumps(box(min_lon, min_lat, max_lon, max_lat), hex=True))
 
 
 def describe_scene(scene: RasterSceneData) -> str:

@@ -8,6 +8,7 @@ JSONL files, one item per line.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,8 @@ class Benchmark(BaseModel):
     def __len__(self) -> int:
         return len(self.items)
 
-    def __iter__(self):
+    # Intentionally iterates BenchmarkItem entries rather than BaseModel (field, value) pairs.
+    def __iter__(self) -> Iterator[BenchmarkItem]:  # type: ignore[override]
         return iter(self.items)
 
     def __getitem__(self, index: int) -> BenchmarkItem:

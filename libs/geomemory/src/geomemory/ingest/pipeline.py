@@ -6,7 +6,9 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import TypeAdapter
 
 from geomemory.core.events import ASSET_CREATED, DomainEvent, EventBus
 from geomemory.core.exceptions import CollectionNotFoundError, UnsupportedFormatError
@@ -294,7 +296,8 @@ class IngestionPipeline:
         if row is not None:
             return
         from geomemory.core.models import Entity
-        entity = Entity(name=name, kind=kind, workspace_id=workspace_id or None, spatial_bbox=bbox, evidence_id=evidence_id)
+        entity_kind = _ENTITY_KIND_ADAPTER.validate_python(kind)
+        entity = Entity(name=name, kind=entity_kind, workspace_id=workspace_id or None, spatial_bbox=bbox, evidence_id=evidence_id)
         self.conn.execute(
             "INSERT OR IGNORE INTO entity (id, name, kind, workspace_id, spatial_bbox, evidence_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (entity.id, entity.name, entity.kind, entity.workspace_id or workspace_id, json.dumps(entity.spatial_bbox) if entity.spatial_bbox else None, entity.evidence_id, entity.created_at),
@@ -334,7 +337,12 @@ class IngestionPipeline:
             )
 
 
-def _kind_for_mime(mime_type: str) -> str:
+AssetKind = Literal["document", "code", "raster", "vector", "table"]
+EntityKind = Literal["concept", "location", "sensor", "product", "stress_type", "metric"]
+_ENTITY_KIND_ADAPTER: TypeAdapter[EntityKind] = TypeAdapter(EntityKind)
+
+
+def _kind_for_mime(mime_type: str) -> AssetKind:
     if mime_type.startswith("text/"):
         return "document"
     if mime_type in ("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"):

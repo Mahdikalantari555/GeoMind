@@ -6,7 +6,14 @@ import json
 import sqlite3
 from typing import Any, Literal
 
+from pydantic import TypeAdapter
+
 from geomemory.core.models import CandidateMemory, KnowledgeChangeProposal, utc_now
+
+ProposalType = Literal[
+    "graph_relation", "markdown_document", "metadata_update", "entity_create"
+]
+_PROPOSAL_TYPE_ADAPTER: TypeAdapter[ProposalType] = TypeAdapter(ProposalType)
 
 
 class ProposalEngine:
@@ -24,8 +31,9 @@ class ProposalEngine:
         confidence: float = 0.8,
     ) -> KnowledgeChangeProposal:
         """Create a knowledge change proposal."""
+        validated_type = _PROPOSAL_TYPE_ADAPTER.validate_python(proposal_type)
         proposal = KnowledgeChangeProposal(
-            proposal_type=proposal_type,
+            proposal_type=validated_type,
             diff=diff,
             source_candidate_ids=source_candidate_ids,
             confidence=confidence,
@@ -54,13 +62,13 @@ class ProposalEngine:
         if self._generated >= self.max_per_session:
             return None
         # Determine type from memory_type/content heuristic
-        ptype = "graph_relation"
+        ptype: ProposalType = "graph_relation"
         if candidate.memory_type == "preference":
             ptype = "metadata_update"
         elif "entity" in candidate.content.lower()[:100]:
             ptype = "entity_create"
         proposal = KnowledgeChangeProposal(
-            proposal_type=ptype,  # type: ignore[arg-type]
+            proposal_type=ptype,
             diff={"original": None, "proposed": candidate.content},
             source_candidate_ids=[candidate.id],
             confidence=candidate.confidence_score,

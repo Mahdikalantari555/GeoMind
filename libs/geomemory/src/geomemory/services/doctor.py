@@ -274,7 +274,7 @@ def doctor_qdrant(settings: WorkspaceSettings) -> dict[str, Any]:
 
     if settings.qdrant_url and client_installed:
         try:
-            from qdrant_client import QdrantClient  # type: ignore[import-not-found]
+            from qdrant_client import QdrantClient
 
             client = QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)
             client.get_collections()
@@ -371,7 +371,7 @@ def doctor_embedding(settings: WorkspaceSettings) -> dict[str, Any]:
         }
     # Add sqlite-vec status
     try:
-        import sqlite_vec  # type: ignore[import-untyped]
+        import sqlite_vec
 
         vec_installed = True
         vec_version = getattr(sqlite_vec, "__version__", "unknown")

@@ -73,17 +73,21 @@ class ApiLLMBackend:
                 f"LLM gateway unreachable ({self.api_base_url}): {exc.reason}"
             ) from exc
         try:
-            return json.loads(raw)
+            parsed = json.loads(raw)
         except json.JSONDecodeError as exc:  # pragma: no cover
             raise AbstentionError("LLM gateway returned non-JSON response") from exc
+        if not isinstance(parsed, dict):
+            raise AbstentionError("LLM gateway returned non-object JSON response")
+        return parsed
 
     @staticmethod
     def _extract_text(response: dict[str, object]) -> str:
-        choices = response.get("choices") or []
-        if not choices:
+        choices = response.get("choices")
+        if not isinstance(choices, list) or not choices:
             return ""
         choice = choices[0]
-        assert isinstance(choice, dict)
+        if not isinstance(choice, dict):
+            return ""
         # OpenAI chat format: {"message": {"content": ...}}
         message = choice.get("message")
         if isinstance(message, dict) and isinstance(message.get("content"), str):

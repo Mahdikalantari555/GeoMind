@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -197,5 +198,5 @@ class BenchmarkRunner:
                 raise ValueError(f"top_k must be >= 1, got {k}")
 
 
-def _avg(values: list[float]) -> float:
+def _avg(values: Sequence[float]) -> float:
     return sum(values) / len(values) if values else 0.0

@@ -147,6 +147,8 @@ def run(
             click.echo(f"  artifacts: {RUNS_DIR / dataset}")
 
         if baseline is not None and store is not None:
+            if dataset is None:
+                raise click.ClickException("--baseline requires --dataset")
             _run_baseline_compare(
                 store, dataset, result.metrics, baseline, threshold,
                 runs_dir,
@@ -385,6 +387,8 @@ def _iter_sources(dataset_path: Path) -> list[Path]:
 
 def _load_stats(path: str | Path) -> dict[str, Any]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise click.ClickException(f"Stats JSON must be an object: {path}")
     missing = [field for field in STATS_FIELDS if field not in data]
     if missing:
         raise click.ClickException(

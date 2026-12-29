@@ -90,4 +90,4 @@ def _normalize_uint8(arr: np.ndarray) -> np.ndarray:
     if high <= low:
         high = low + 1e-6
     scaled = np.clip((arr - low) / (high - low), 0.0, 1.0)
-    return (scaled * 255.0).astype(np.uint8)
+    return np.asarray(scaled * 255.0, dtype=np.uint8)
