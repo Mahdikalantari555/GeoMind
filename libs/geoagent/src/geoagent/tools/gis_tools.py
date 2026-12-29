@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 
 # Headless-safe rendering: must precede any matplotlib import. Tools execute
@@ -358,7 +359,9 @@ def register(registry: Registry) -> None:
     )
     def geo_zonal_stats(args: dict[str, Any], ctx: RunContext) -> ToolResult:
         rasterio = _require("rasterio")
-        from rasterio.mask import raster_geometry_mask
+        from rasterio.features import MergeAlg, rasterize
+        from rasterio.features import bounds as geom_bounds
+        from rasterio.windows import Window
 
         raster_path = _resolve(ctx, args["raster_tif"])
         poly_path = _resolve(ctx, args["polygons_geojson"])
@@ -367,42 +370,152 @@ def register(registry: Registry) -> None:
         id_field = args.get("id_field") or "farm_id"
 
         fc = json.loads(poly_path.read_text(encoding="utf-8"))
-        rows: list[dict[str, Any]] = []
+        features = fc.get("features", [])
+        rows: list[dict[str, Any] | None] = [None] * len(features)
+
         with rasterio.open(raster_path) as src:
             nodata = src.nodata
             sentinel = float("nan") if nodata is None else nodata
-            for feature in fc.get("features", []):
+            inv_transform = ~src.transform
+            valid: list[tuple[int, Any, Any, tuple[int, int, int, int]]] = []
+            for idx, feature in enumerate(features):
                 props = feature.get("properties", {})
-                row_id = props.get(id_field, f"poly_{len(rows)}")
+                row_id = props.get(id_field, f"poly_{idx}")
                 try:
-                    outside_mask, _, window = raster_geometry_mask(
-                        src, [feature["geometry"]], crop=True
+                    geom = feature["geometry"]
+                    left, bottom, right, top = geom_bounds(geom)
+                    corners = (
+                        inv_transform @ (left, top),
+                        inv_transform @ (right, top),
+                        inv_transform @ (right, bottom),
+                        inv_transform @ (left, bottom),
                     )
+                    cols = [pt[0] for pt in corners]
+                    rws = [pt[1] for pt in corners]
+                    # Pad window bounds outward with floor/ceil (never round_offsets())
+                    # so edge pixels whose centers lie inside a polygon are kept.
+                    c0 = max(0, math.floor(min(cols)))
+                    r0 = max(0, math.floor(min(rws)))
+                    c1 = min(src.width, math.ceil(max(cols)))
+                    r1 = min(src.height, math.ceil(max(rws)))
                 except ValueError as exc:
-                    rows.append({id_field: row_id, "error": str(exc)[:120]})
+                    rows[idx] = {id_field: row_id, "error": str(exc)[:120]}
                     continue
-                # Extract only pixels whose centers fall inside the polygon so
-                # `nodata_share` divides by interior zone pixels, not the crop bbox.
-                interior = ~outside_mask
-                data = src.read(1, window=window, masked=True).astype(np.float64)
-                vals = np.ma.filled(data, np.nan)[interior]
-                st = zonal_statistics(vals, nodata=sentinel)
-                rows.append(
-                    {
+                if c1 <= c0 or r1 <= r0:
+                    rows[idx] = {
                         id_field: row_id,
-                        **{k: (round(v, 4) if v is not None else None) for k, v in st.items()},
+                        "error": "Input shapes do not overlap raster.",
                     }
-                )
+                    continue
+                valid.append((idx, row_id, geom, (c0, r0, c1, r1)))
 
-        fieldnames = sorted({k for r in rows for k in r})
+            if valid:
+                boxes = [b for *_, b in valid]
+                u_c0 = min(b[0] for b in boxes)
+                u_r0 = min(b[1] for b in boxes)
+                u_c1 = max(b[2] for b in boxes)
+                u_r1 = max(b[3] for b in boxes)
+                union_area = (u_c1 - u_c0) * (u_r1 - u_r0)
+                sum_area = sum((b[2] - b[0]) * (b[3] - b[1]) for b in boxes)
+
+                if union_area > 4_000_000 and union_area > 4 * sum_area:
+                    # Widely scattered tiny polygons on a huge raster: avoid
+                    # allocating/reading a mostly empty union window.
+                    for idx, row_id, geom, (c0, r0, c1, r1) in valid:
+                        sub_win = Window(c0, r0, c1 - c0, r1 - r0)
+                        sub_mask = rasterize(
+                            [(geom, 1)],
+                            out_shape=(r1 - r0, c1 - c0),
+                            transform=src.window_transform(sub_win),
+                            fill=0,
+                            all_touched=False,
+                            dtype=np.uint8,
+                        ).astype(bool)
+                        sub_raw = src.read(1, window=sub_win, masked=True).astype(np.float64)
+                        vals = np.ma.filled(sub_raw, np.nan)[sub_mask]
+                        st = zonal_statistics(vals, nodata=sentinel)
+                        rows[idx] = _format_zonal_row(id_field, row_id, st)
+                else:
+                    u_win = Window(u_c0, u_r0, u_c1 - u_c0, u_r1 - u_r0)
+                    u_transform = src.window_transform(u_win)
+                    win_shape = (u_r1 - u_r0, u_c1 - u_c0)
+                    if len(valid) <= 255:
+                        label_dtype: Any = np.uint8
+                    elif len(valid) <= 65535:
+                        label_dtype = np.uint16
+                    else:
+                        label_dtype = np.int32
+                    labels = rasterize(
+                        [(geom, zid) for zid, (_, _, geom, _) in enumerate(valid, start=1)],
+                        out_shape=win_shape,
+                        transform=u_transform,
+                        fill=0,
+                        all_touched=False,
+                        dtype=label_dtype,
+                    )
+                    raw = src.read(1, window=u_win, masked=True)
+                    flat_labels = labels.ravel()
+                    nz = np.flatnonzero(flat_labels)
+                    if nz.size:
+                        zone_ids = flat_labels[nz]
+                        zone_vals = np.asarray(raw.data).ravel()[nz].astype(np.float64, copy=True)
+                        mask = np.ma.getmask(raw)
+                        if mask is not np.ma.nomask:
+                            zone_vals[np.broadcast_to(mask, raw.shape).ravel()[nz]] = np.nan
+                        order = np.argsort(zone_ids, kind="quicksort")
+                        sorted_ids = zone_ids[order]
+                        sorted_vals = zone_vals[order]
+                        counts = np.bincount(sorted_ids, minlength=len(valid) + 1)
+                    else:
+                        sorted_vals = np.empty(0, dtype=np.float64)
+                        counts = np.zeros(len(valid) + 1, dtype=np.int64)
+                    offsets = np.zeros(len(counts) + 1, dtype=np.int64)
+                    np.cumsum(counts, out=offsets[1:])
+
+                    overlap_mask: np.ndarray | None = None
+                    if _has_bbox_overlap(boxes):
+                        ov = rasterize(
+                            [(geom, 1) for _, _, geom, _ in valid],
+                            out_shape=win_shape,
+                            transform=u_transform,
+                            fill=0,
+                            all_touched=False,
+                            merge_alg=MergeAlg.add,
+                            dtype=np.int32,
+                        )
+                        if ov.max() > 1:
+                            overlap_mask = ov > 1
+
+                    for zid, (idx, row_id, geom, (c0, r0, c1, r1)) in enumerate(valid, start=1):
+                        rl0, rl1 = r0 - u_r0, r1 - u_r0
+                        cl0, cl1 = c0 - u_c0, c1 - u_c0
+                        if overlap_mask is not None and overlap_mask[rl0:rl1, cl0:cl1].any():
+                            sub_win = Window(c0, r0, c1 - c0, r1 - r0)
+                            sub_mask = rasterize(
+                                [(geom, 1)],
+                                out_shape=(r1 - r0, c1 - c0),
+                                transform=src.window_transform(sub_win),
+                                fill=0,
+                                all_touched=False,
+                                dtype=np.uint8,
+                            ).astype(bool)
+                            sub_raw = raw[rl0:rl1, cl0:cl1].astype(np.float64)
+                            vals = np.ma.filled(sub_raw, np.nan)[sub_mask]
+                        else:
+                            vals = sorted_vals[offsets[zid] : offsets[zid + 1]]
+                        st = zonal_statistics(vals, nodata=sentinel)
+                        rows[idx] = _format_zonal_row(id_field, row_id, st)
+
+        final_rows = [r for r in rows if r is not None]
+        fieldnames = sorted({k for r in final_rows for k in r})
         with open(out_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows(final_rows)
 
         numeric = [
             r
-            for r in rows
+            for r in final_rows
             if isinstance(r.get(id_field), (str, int))
             and isinstance(r.get("mean"), (int, float))
             and np.isfinite(r["mean"])
@@ -411,7 +524,7 @@ def register(registry: Registry) -> None:
         return ToolResult(
             status="ok",
             value={
-                "row_count": len(rows),
+                "row_count": len(final_rows),
                 "csv": str(out_path),
                 "lowest_mean_first": [
                     {id_field: r[id_field], "mean": r["mean"]} for r in worst
@@ -578,6 +691,26 @@ def register(registry: Registry) -> None:
             value={"png": str(out_png), "classes": break_table},
             artifacts=[ArtifactRef(path=str(out_png))],
         )
+
+
+def _format_zonal_row(
+    id_field: str, row_id: Any, stats: dict[str, float | None]
+) -> dict[str, Any]:
+    return {
+        id_field: row_id,
+        **{k: (round(v, 4) if v is not None else None) for k, v in stats.items()},
+    }
+
+
+def _has_bbox_overlap(boxes: list[tuple[int, int, int, int]]) -> bool:
+    ordered = sorted(boxes)
+    for i, (_, r0_a, c1_a, r1_a) in enumerate(ordered):
+        for c0_b, r0_b, _, r1_b in ordered[i + 1 :]:
+            if c0_b >= c1_a:
+                break
+            if r0_b < r1_a and r1_b > r0_a:
+                return True
+    return False
 
 
 _NEEDS: dict[str, tuple[str, ...]] = {

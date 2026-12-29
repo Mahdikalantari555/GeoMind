@@ -298,3 +298,197 @@ def test_zonal_stats_nodata_share_uses_interior_pixels_and_handles_empty(env):
     assert float(rows["all_nd"]["nodata_share"]) == 1.0
     assert rows["all_nd"]["mean"] == ""
     assert rows["disjoint"]["error"]
+
+
+def test_zonal_stats_overlapping_nested_sliver_and_half_pixel_edges(env):
+    import csv
+
+    from rasterio.mask import raster_geometry_mask
+
+    ctx, reg, ws = env
+    arr = np.arange(100, dtype="float32").reshape((10, 10))
+    arr[2, 2] = -9999.0
+    tif = ws / "overlap.tif"
+    make_tif(tif, {1: arr})
+
+    # Outer covers [0..6) x [0..6); nested sits fully inside outer [2..4) x [2..4);
+    # half_px starts at 0.45 px inside col 6 / row 6 so round_offsets() would drop col 6 / row 6
+    # or shift the window; sliver sits strictly between pixel centers.
+    outer = {
+        "type": "Polygon",
+        "coordinates": [[[48.30, 31.60], [48.36, 31.60], [48.36, 31.54], [48.30, 31.54], [48.30, 31.60]]],
+    }
+    nested = {
+        "type": "Polygon",
+        "coordinates": [[[48.32, 31.58], [48.34, 31.58], [48.34, 31.56], [48.32, 31.56], [48.32, 31.58]]],
+    }
+    half_px = {
+        "type": "Polygon",
+        "coordinates": [[[48.364, 31.536], [48.386, 31.536], [48.386, 31.514], [48.364, 31.514], [48.364, 31.536]]],
+    }
+    sliver = {
+        "type": "Polygon",
+        "coordinates": [[[48.391, 31.599], [48.393, 31.599], [48.393, 31.597], [48.391, 31.597], [48.391, 31.599]]],
+    }
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {"type": "Feature", "properties": {"farm_id": "outer"}, "geometry": outer},
+            {"type": "Feature", "properties": {"farm_id": "nested"}, "geometry": nested},
+            {"type": "Feature", "properties": {"farm_id": "half_px"}, "geometry": half_px},
+            {"type": "Feature", "properties": {"farm_id": "sliver"}, "geometry": sliver},
+        ],
+    }
+    (ws / "ov.geojson").write_text(json.dumps(fc), encoding="utf-8")
+
+    # Compute exact reference per polygon using raster_geometry_mask.
+    expected = {}
+    with rasterio.open(tif) as src:
+        for feat in fc["features"]:
+            outside, _, win = raster_geometry_mask(src, [feat["geometry"]], crop=True)
+            data = np.ma.filled(src.read(1, window=win, masked=True).astype(np.float64), np.nan)
+            vals = data[~outside]
+            valid = vals[np.isfinite(vals) & (vals != -9999.0)]
+            if valid.size:
+                expected[feat["properties"]["farm_id"]] = {
+                    "count": float(valid.size),
+                    "min": round(float(np.min(valid)), 4),
+                    "max": round(float(np.max(valid)), 4),
+                    "mean": round(float(np.mean(valid)), 4),
+                    "std": round(float(np.std(valid)), 4),
+                    "p05": round(float(np.percentile(valid, 5)), 4),
+                    "p95": round(float(np.percentile(valid, 95)), 4),
+                    "nodata_share": round(float(vals.size - valid.size) / float(vals.size), 4),
+                }
+            else:
+                expected[feat["properties"]["farm_id"]] = {
+                    "count": 0.0,
+                    "nodata_share": 1.0 if vals.size else 0.0,
+                }
+
+    res = reg.call(
+        "geo_zonal_stats",
+        {"raster_tif": "overlap.tif", "polygons_geojson": "ov.geojson", "out_csv": "ov.csv"},
+        ctx,
+    )
+    assert res.status == "ok", res.error
+    rows = {r["farm_id"]: r for r in csv.DictReader((ws / "ov.csv").open(encoding="utf-8"))}
+    for fid, exp in expected.items():
+        for key, val in exp.items():
+            assert float(rows[fid][key]) == val, f"{fid}.{key}: {rows[fid][key]} != {val}"
+
+
+def test_zonal_stats_empty_features_and_nodata_none(env):
+    import csv
+
+    ctx, reg, ws = env
+    tif = ws / "no_nd.tif"
+    profile = {
+        "driver": "GTiff",
+        "height": 6,
+        "width": 6,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": from_origin(48.3, 31.6, 0.01, 0.01),
+        "nodata": None,
+    }
+    arr = np.full((6, 6), 5.0, dtype="float32")
+    arr[1, 1] = np.nan
+    with rasterio.open(tif, "w", **profile) as dst:
+        dst.write(arr, 1)
+
+    (ws / "empty.geojson").write_text(
+        json.dumps({"type": "FeatureCollection", "features": []}), encoding="utf-8"
+    )
+    res_empty = reg.call(
+        "geo_zonal_stats",
+        {"raster_tif": "no_nd.tif", "polygons_geojson": "empty.geojson", "out_csv": "empty.csv"},
+        ctx,
+    )
+    assert res_empty.status == "ok", res_empty.error
+    assert res_empty.value["row_count"] == 0
+    assert res_empty.value["lowest_mean_first"] == []
+
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"farm_id": "p1"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[48.30, 31.60], [48.32, 31.60], [48.32, 31.58], [48.30, 31.58], [48.30, 31.60]]],
+                },
+            }
+        ],
+    }
+    (ws / "p1.geojson").write_text(json.dumps(fc), encoding="utf-8")
+    res_p1 = reg.call(
+        "geo_zonal_stats",
+        {"raster_tif": "no_nd.tif", "polygons_geojson": "p1.geojson", "out_csv": "p1.csv"},
+        ctx,
+    )
+    assert res_p1.status == "ok", res_p1.error
+    row = next(csv.DictReader((ws / "p1.csv").open(encoding="utf-8")))
+    assert float(row["count"]) == 3.0
+    assert float(row["nodata_share"]) == 0.25
+    assert float(row["mean"]) == 5.0
+
+
+def test_zonal_stats_sparse_wide_raster_fallback(env):
+    import csv
+
+    ctx, reg, ws = env
+    tif = ws / "sparse.tif"
+    profile = {
+        "driver": "GTiff",
+        "height": 2200,
+        "width": 2200,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:4326",
+        "transform": from_origin(0.0, 22.0, 0.01, 0.01),
+        "nodata": -9999.0,
+        "tiled": True,
+        "compress": "deflate",
+    }
+    arr = np.full((2200, 2200), 2.0, dtype="float32")
+    arr[0:2, 0:2] = 10.0
+    arr[2198:2200, 2198:2200] = 20.0
+    with rasterio.open(tif, "w", **profile) as dst:
+        dst.write(arr, 1)
+
+    fc = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"farm_id": "nw"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[0.0, 22.0], [0.02, 22.0], [0.02, 21.98], [0.0, 21.98], [0.0, 22.0]]],
+                },
+            },
+            {
+                "type": "Feature",
+                "properties": {"farm_id": "se"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[21.98, 0.02], [22.0, 0.02], [22.0, 0.0], [21.98, 0.0], [21.98, 0.02]]],
+                },
+            },
+        ],
+    }
+    (ws / "sparse.geojson").write_text(json.dumps(fc), encoding="utf-8")
+    res = reg.call(
+        "geo_zonal_stats",
+        {"raster_tif": "sparse.tif", "polygons_geojson": "sparse.geojson", "out_csv": "sparse.csv"},
+        ctx,
+    )
+    assert res.status == "ok", res.error
+    rows = {r["farm_id"]: r for r in csv.DictReader((ws / "sparse.csv").open(encoding="utf-8"))}
+    assert float(rows["nw"]["mean"]) == 10.0
+    assert float(rows["se"]["mean"]) == 20.0
+    assert float(rows["nw"]["count"]) == 4.0
+    assert float(rows["se"]["count"]) == 4.0
