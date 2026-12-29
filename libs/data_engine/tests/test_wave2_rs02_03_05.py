@@ -110,3 +110,96 @@ class TestRS03MoninObukhovStability:
         )
         assert np.isfinite(rah_ext[0]) and rah_ext[0] >= shf.config.min_rah
         assert np.isnan(rah_ext[1])
+
+
+class TestRS02CalibrationAndAnchors:
+    def test_rank_cold_by_et_ratio_units_and_2d_indices(self) -> None:
+        from data_engine.calibration.anchor_pixels import AnchorPixelSelector
+
+        selector = AnchorPixelSelector(cluster_size=2)
+        cold_candidates = np.zeros((4, 4), dtype=bool)
+        # Deliberately place candidates in rows 2 and 3 so 2D row indices (2, 3)
+        # differ from candidate-relative indices (0, 1, 2).
+        cold_candidates[2, 1] = True  # LE = 200 W/m^2 -> 0.294 mm/hr
+        cold_candidates[2, 3] = True  # LE = 367.5 W/m^2 -> 0.540 mm/hr (exact match)
+        cold_candidates[3, 2] = True  # LE = 600 W/m^2 -> 0.882 mm/hr
+
+        le = np.zeros((4, 4), dtype=np.float64)
+        le[2, 1] = 200.0
+        le[2, 3] = 367.5
+        le[3, 2] = 600.0
+
+        ranked = selector._rank_cold_by_et_ratio(cold_candidates, le, et0_inst=0.54)
+        # Candidate-relative indices must be in [0, 2] and put (2, 3) (index 1) first.
+        assert ranked.tolist() == [1, 0, 2]
+
+    def test_select_converts_et0_inst_to_mm_per_hour(self, monkeypatch) -> None:
+        import xarray as xr
+
+        from data_engine.calibration.anchor_pixels import AnchorPixelSelector
+        from data_engine.core.datacube import DataCube
+
+        cube = DataCube()
+        arr = np.full((2, 2), 1.0)
+        cube.add("lwir11", xr.DataArray(arr * 300.0, dims=["y", "x"]))
+        cube.add("et0_fao_evapotranspiration", xr.DataArray(arr * 5.0, dims=["y", "x"]))
+        cube.add("shortwave_radiation", xr.DataArray(arr * 600.0, dims=["y", "x"]))
+        cube.add("shortwave_radiation_sum", xr.DataArray(arr * 20.0, dims=["y", "x"]))
+
+        selector = AnchorPixelSelector()
+        captured: dict[str, float | None] = {}
+
+        def fake_select(**kwargs):
+            captured["et0_inst"] = kwargs.get("et0_inst")
+            return object()
+
+        monkeypatch.setattr(selector, "select_anchor_pixels", fake_select)
+        selector.select(cube)
+
+        # rs_daily_w = 20 * 1e6 / 86400 = 231.481 W/m^2
+        # et0_day_equiv = 5.0 * (600 / 231.481) = 12.96 mm/day -> / 24 = 0.54 mm/hr
+        assert captured["et0_inst"] is not None
+        np.testing.assert_allclose(captured["et0_inst"], 0.54, rtol=1e-6)
+
+    def test_select_anchor_pixels_with_rn_g_and_no_h_le(self) -> None:
+        from data_engine.calibration.anchor_pixels import AnchorPixelSelector
+
+        shape = (6, 6)
+        ts = np.linspace(290.0, 320.0, 36).reshape(shape)
+        ndvi = np.linspace(0.85, 0.05, 36).reshape(shape)
+        albedo = np.linspace(0.10, 0.35, 36).reshape(shape)
+        rn = np.full(shape, 500.0)
+        g = np.full(shape, 50.0)
+
+        result = AnchorPixelSelector(cluster_size=3).select_anchor_pixels(
+            ts=ts, ndvi=ndvi, albedo=albedo, rn=rn, g=g
+        )
+        assert result.cold_cluster is not None
+        assert result.hot_cluster is not None
+        assert result.hot_cluster.ts_median > result.cold_cluster.ts_median
+
+    def test_scene_prevalidation_without_roi_mask_or_qa_pixel(self) -> None:
+        import xarray as xr
+
+        from data_engine.calibration.dt_calibration import DTCalibration
+        from data_engine.core.datacube import DataCube
+
+        cal = DTCalibration.create()
+        cube = DataCube()
+        cube.add("ndvi", xr.DataArray(np.full((4, 4), 0.5), dims=["y", "x"]))
+        cube.add("R_n", xr.DataArray(np.full((4, 4), 500.0), dims=["y", "x"]))
+        cube.add("et0_fao_evapotranspiration", xr.DataArray(np.full((4, 4), 5.0), dims=["y", "x"]))
+        cube.add("shortwave_radiation", xr.DataArray(np.full((4, 4), 600.0), dims=["y", "x"]))
+        cube.add("shortwave_radiation_sum", xr.DataArray(np.full((4, 4), 20.0), dims=["y", "x"]))
+
+        rejected, reason = cal._perform_scene_prevalidation(cube)
+        assert rejected is False
+        assert reason == ""
+
+        # Reject when >70% of NDVI pixels are NaN.
+        sparse = np.full((4, 4), np.nan)
+        sparse[0, 0] = 0.5
+        cube.add("ndvi", xr.DataArray(sparse, dims=["y", "x"]))
+        rejected_sparse, reason_sparse = cal._perform_scene_prevalidation(cube)
+        assert rejected_sparse is True
+        assert "QA coverage too low" in reason_sparse

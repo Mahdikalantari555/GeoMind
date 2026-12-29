@@ -1185,16 +1185,17 @@ class DTCalibration:
                 else:
                     return True, "No valid ROI pixels found"
                 logger.info(f"QA coverage (array-based): {valid_pixels}/{roi_pixels} = {valid_pixel_fraction:.3f}")
+            else:
+                roi_pixels = ndvi.size
+                valid_pixels = np.sum(~np.isnan(ndvi.values))
+                if roi_pixels > 0:
+                    valid_pixel_fraction = valid_pixels / roi_pixels
+                else:
+                    return True, "No valid NDVI pixels found"
+                logger.info(f"QA coverage (NDVI-based): {valid_pixels}/{roi_pixels} = {valid_pixel_fraction:.3f}")
 
             # Get QA coverage threshold
             qa_reject_threshold = 0.30  # Reject if QA < 0.30 (severe pixel loss)
-
-            if roi_mask is not None:
-                logger.info(f"QA coverage (ROI-based): {valid_pixels}/{roi_pixels} = {valid_pixel_fraction:.3f}")
-            elif qa_pixel is not None:
-                logger.info(f"QA coverage (array-based): {valid_pixels}/{roi_pixels} = {valid_pixel_fraction:.3f}")
-            else:
-                logger.info(f"QA coverage (array-based): {valid_pixels}/{roi_pixels} = {valid_pixel_fraction:.3f}")
             logger.info(f"Threshold - Reject: <{qa_reject_threshold:.2f}")
 
             if valid_pixel_fraction < qa_reject_threshold:

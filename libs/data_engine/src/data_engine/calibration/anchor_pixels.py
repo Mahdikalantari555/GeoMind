@@ -266,7 +266,8 @@ class AnchorPixelSelector:
             rs_daily_w = rs_daily_val * MJ_M2_DAY_TO_W
 
             if rs_daily_w > 0:
-                et0_inst = et0_daily_val * (rs_inst_val / rs_daily_w)
+                # Convert mm/day-equivalent to mm/hr to match select_anchor_pixels/_rank_cold_by_et_ratio
+                et0_inst = et0_daily_val * (rs_inst_val / rs_daily_w) / 24.0
 
         # Call the selection method
         return self.select_anchor_pixels(
@@ -708,6 +709,11 @@ class AnchorPixelSelector:
             # Don't fail for this - just warn
             logger.warning(f"Cold pixel H={h_cold:.1f} W/m² is higher than typical")
 
+        rn_cold_val = np.nan
+        g_cold_val = np.nan
+        rn_hot_val = np.nan
+        g_hot_val = np.nan
+
         if le is not None and le_cold is not None and not np.isnan(le_cold) and rn is not None and g is not None:
             # Check that LE_cold <= available energy (physical constraint)
             rn_cold_val = np.median([rn[y, x] for y, x in cold_pool_indices])
@@ -854,9 +860,9 @@ class AnchorPixelSelector:
         """
         logger = logging.getLogger(__name__)
 
-        # Convert LE to ET (mm/hr)
-        # ET = LE * 3600 / (lambda_v * 1000)
-        et_values = le * 3600.0 / (self.lambda_v * 1000.0)
+        # Convert LE (W/m²) to ET (mm/hr): 1 kg/m² of water equals 1 mm depth,
+        # so ET = LE * 3600 / lambda_v (no extra density factor of 1000).
+        et_values = le * 3600.0 / self.lambda_v
 
         # Calculate ET ratio
         with np.errstate(divide='ignore', invalid='ignore'):
@@ -865,18 +871,10 @@ class AnchorPixelSelector:
         # Score: minimize deviation from 1.0
         et_ratio_deviation = np.abs(et_ratio - 1.0)
 
-        # Apply to cold candidates
-        candidate_scores = np.full(et_ratio_deviation.shape, np.nan)
-        candidate_scores[cold_candidates] = et_ratio_deviation[cold_candidates]
-
-        # Get valid indices
-        valid_mask = np.isfinite(candidate_scores) & cold_candidates
-        valid_indices = np.where(valid_mask)[0]
-
-        # Sort by score (ascending - best first)
-        scores = candidate_scores[valid_mask]
-        sorted_local_indices = np.argsort(scores)
-        sorted_indices = valid_indices[sorted_local_indices]
+        # Index into the flattened cold_candidates vector to match np.where(cold_candidates)
+        candidate_scores = et_ratio_deviation[cold_candidates]
+        valid_indices = np.where(np.isfinite(candidate_scores))[0]
+        sorted_indices = valid_indices[np.argsort(candidate_scores[valid_indices])]
 
         logger.info(f"ET ratio statistics: median={np.nanmedian(et_ratio[cold_candidates]):.3f}, "
                    f"mean={np.nanmean(et_ratio[cold_candidates]):.3f}")
