@@ -98,7 +98,31 @@ def test_lance_backend_upsert_explicit_embeddings(tmp_path: Path) -> None:
     assert backend2.embeddings() is None
 
 
+def test_lance_backend_flat_fallback_and_missing_load(tmp_path: Path) -> None:
+    lance_table_dir = tmp_path / "indexes" / "text.direct.v1"
+    backend = LanceBackend(space_id="text.direct.v1")
+    backend.upsert(
+        [IndexRecord(id="d1", text="direct doc", embedding=[0.5, 0.5])],
+        embeddings=np.array([[0.5, 0.5]], dtype=np.float32),
+    )
+    backend.save(lance_table_dir)
+    assert LanceBackend.exists(lance_table_dir)
+
+    # Load from table dir (flat fallback)
+    loaded = LanceBackend.load(lance_table_dir, space_id="text.direct.v1")
+    assert loaded.count() == 1
+    assert loaded.records()[0].id == "d1"
+
+    # Load from missing dir raises FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="No persisted Lance index"):
+        LanceBackend.load(tmp_path / "nonexistent")
+
+
 def test_lance_backend_direct_table_save_and_load(tmp_path: Path) -> None:
+    # Real LanceDB table creation under indexes/lancedb/<space_id>.lance/
+    # requires the optional pylancedb dependency; without it _persist_lance
+    # is a no-op and only flat fallback files are written.
+    pytest.importorskip("lancedb", reason="pylancedb optional extra not installed")
     lance_table_dir = tmp_path / "indexes" / "text.direct.v1"
     backend = LanceBackend(space_id="text.direct.v1")
     backend.upsert(
@@ -109,21 +133,12 @@ def test_lance_backend_direct_table_save_and_load(tmp_path: Path) -> None:
     assert LanceBackend.exists(lance_table_dir)
     assert LanceBackend.exists(tmp_path / "indexes")
 
-    # Load from table dir (flat fallback)
-    loaded = LanceBackend.load(lance_table_dir, space_id="text.direct.v1")
-    assert loaded.count() == 1
-    assert loaded.records()[0].id == "d1"
-
     # Remove records.json to exercise loading directly from LanceDB table
     (lance_table_dir / "records.json").unlink()
     loaded_lance = LanceBackend.load(lance_table_dir, space_id="text.direct.v1")
     assert loaded_lance.count() == 1
     assert loaded_lance.records()[0].id == "d1"
     assert loaded_lance.embeddings() is not None
-
-    # Load from missing dir raises FileNotFoundError
-    with pytest.raises(FileNotFoundError, match="No persisted Lance index"):
-        LanceBackend.load(tmp_path / "nonexistent")
 
 
 def test_lance_backend_fallback_search(tmp_path: Path) -> None:
