@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import json
 import pickle
+import warnings
 from typing import Any
 
 import numpy as np
 import pytest
 from sklearn.cluster import MiniBatchKMeans
-from sklearn.linear_model import PassiveAggressiveClassifier, SGDClassifier
+from sklearn.linear_model import SGDClassifier
 
-from geolearn.classifier import ClassifierChoice, OnlineClassifier
+from geolearn.classifier import ClassifierChoice, OnlineClassifier, _supports_sgd_pa1
 from geolearn.exceptions import ClassifierNotTrainedError
 
 
@@ -79,11 +80,20 @@ def test_sgd_lifecycle(tmp_path: Any) -> None:
 
 
 def test_passive_aggressive_lifecycle(tmp_path: Any) -> None:
-    clf = OnlineClassifier(
-        choice=ClassifierChoice.PASSIVE_AGGRESSIVE, random_state=42
-    )
-    assert isinstance(clf.clf, PassiveAggressiveClassifier)
-    assert clf.clf.C == 1.0
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        clf = OnlineClassifier(
+            choice=ClassifierChoice.PASSIVE_AGGRESSIVE, random_state=42
+        )
+    if _supports_sgd_pa1():
+        assert not [w for w in caught if "PassiveAggressiveClassifier" in str(w.message)]
+        assert isinstance(clf.clf, SGDClassifier)
+        assert clf.clf.loss == "hinge"
+        assert clf.clf.penalty is None
+        assert clf.clf.learning_rate == "pa1"
+        assert clf.clf.eta0 == 1.0
+    else:
+        assert clf.clf.C == 1.0
     assert clf.clf.max_iter == 1000
     assert clf.clf.tol == 1e-3
 
@@ -258,6 +268,38 @@ def test_legacy_pickled_v1_model_rejected(tmp_path: Any) -> None:
 
     with pytest.raises(ValueError, match="Refusing to load non-JSON or legacy pickle"):
         OnlineClassifier.load(v1_file)
+
+
+def test_passive_aggressive_artifact_loads_via_sgd_pa1(tmp_path: Any) -> None:
+    if not _supports_sgd_pa1():
+        pytest.skip("SGDClassifier pa1 requires scikit-learn >= 1.8")
+    clf = OnlineClassifier(choice=ClassifierChoice.PASSIVE_AGGRESSIVE, random_state=42)
+    X = np.array([[1.0, 1.0], [-1.0, -1.0]], dtype=np.float32)
+    y = np.array([1, 0], dtype=np.int64)
+    clf.fit(X, y)
+    model_path = tmp_path / "pa_legacy_schema.json"
+    clf.save(model_path)
+
+    payload = json.loads(model_path.read_text(encoding="utf-8"))
+    payload["estimator"]["type"] = "PassiveAggressiveClassifier"
+    payload["estimator"]["params"] = {
+        "C": 0.5,
+        "loss": "hinge",
+        "max_iter": 1000,
+        "tol": 1e-3,
+        "random_state": 42,
+    }
+    model_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        loaded = OnlineClassifier.load(model_path)
+    assert not [w for w in caught if "PassiveAggressiveClassifier" in str(w.message)]
+    assert isinstance(loaded.clf, SGDClassifier)
+    assert loaded.clf.learning_rate == "pa1"
+    assert loaded.clf.eta0 == 0.5
+    np.testing.assert_array_equal(loaded.predict(X), clf.predict(X))
+    np.testing.assert_allclose(loaded.predict_proba(X), clf.predict_proba(X))
 
 
 def test_safe_json_minimal_v1_defaults(tmp_path: Any) -> None:

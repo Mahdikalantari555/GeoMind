@@ -4,17 +4,68 @@ import base64
 import json
 import math
 import os
+import re
 import tempfile
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import sklearn
 from sklearn.cluster import MiniBatchKMeans
-from sklearn.linear_model import PassiveAggressiveClassifier, SGDClassifier
+from sklearn.linear_model import SGDClassifier
 
 from geolearn.association import AssociationMap
 from geolearn.exceptions import ClassifierNotTrainedError
+
+
+def _supports_sgd_pa1() -> bool:
+    """Return True on scikit-learn >= 1.8 where SGDClassifier supports learning_rate='pa1'."""
+    match = re.match(r"^(\d+)\.(\d+)", getattr(sklearn, "__version__", "0.0"))
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= (1, 8)
+
+
+def _build_pa_estimator(
+    random_state: int = 42,
+    *,
+    c_param: float = 1.0,
+    max_iter: int = 1000,
+    tol: float | None = 1e-3,
+    pa_loss: str = "hinge",
+    **extra: Any,
+) -> Any:
+    """Build a Passive-Aggressive classifier compatible with scikit-learn >= 1.3 and >= 1.10.
+
+    scikit-learn 1.8 deprecated PassiveAggressiveClassifier (removed in 1.10) in favor of
+    SGDClassifier(loss='hinge', penalty=None, learning_rate='pa1'|'pa2', eta0=C). A lazy
+    fallback keeps the Python 3.10 floor (scikit-learn <= 1.7) installable and identical.
+    """
+    if pa_loss not in ("hinge", "squared_hinge"):
+        raise ValueError(f"Unsupported passive-aggressive loss: {pa_loss!r}")
+    if _supports_sgd_pa1():
+        learning_rate = "pa2" if pa_loss == "squared_hinge" else "pa1"
+        return SGDClassifier(
+            loss="hinge",
+            penalty=None,
+            learning_rate=learning_rate,
+            eta0=c_param,
+            max_iter=max_iter,
+            tol=tol,
+            random_state=random_state,
+            **extra,
+        )
+    from sklearn.linear_model import PassiveAggressiveClassifier
+
+    return PassiveAggressiveClassifier(
+        C=c_param,
+        loss=pa_loss,
+        max_iter=max_iter,
+        tol=tol,
+        random_state=random_state,
+        **extra,
+    )
 
 _MODEL_FORMAT = "geolearn.online_classifier"
 _MODEL_FORMAT_VERSION = 1
@@ -214,7 +265,7 @@ def _serialize_estimator(clf: Any, is_fitted: bool) -> dict[str, Any]:
         params = _filter_params(clf.get_params(), _SGD_PARAMS, est_type)
         array_attrs = _LINEAR_ARRAY_ATTRS
         scalar_attrs = _LINEAR_SCALAR_ATTRS
-    elif isinstance(clf, PassiveAggressiveClassifier):
+    elif type(clf).__name__ == "PassiveAggressiveClassifier":
         est_type = "PassiveAggressiveClassifier"
         params = _filter_params(clf.get_params(), _PA_PARAMS, est_type)
         array_attrs = _LINEAR_ARRAY_ATTRS
@@ -316,14 +367,43 @@ def _deserialize_estimator(payload: Any, is_fitted: bool) -> Any:
 
     if est_type == "SGDClassifier":
         params = _filter_params(raw_params, _SGD_PARAMS, est_type)
-        clf: Any = SGDClassifier(**params)
+        lr = params.get("learning_rate")
+        if lr in ("pa1", "pa2") and not _supports_sgd_pa1():
+            pa_loss = "squared_hinge" if lr == "pa2" else "hinge"
+            common = {
+                k: v
+                for k, v in params.items()
+                if k in _PA_PARAMS and k not in ("C", "loss", "max_iter", "tol", "random_state")
+            }
+            clf: Any = _build_pa_estimator(
+                random_state=params.get("random_state", 42),
+                c_param=float(params.get("eta0", 1.0)),
+                max_iter=params.get("max_iter", 1000),
+                tol=params.get("tol", 1e-3),
+                pa_loss=pa_loss,
+                **common,
+            )
+        else:
+            clf = SGDClassifier(**params)
         _restore_estimator_state(
             clf, state, est_type, _LINEAR_ARRAY_ATTRS, _LINEAR_SCALAR_ATTRS, is_fitted
         )
         return clf
     if est_type == "PassiveAggressiveClassifier":
         params = _filter_params(raw_params, _PA_PARAMS, est_type)
-        clf = PassiveAggressiveClassifier(**params)
+        common = {
+            k: v
+            for k, v in params.items()
+            if k not in ("C", "loss", "max_iter", "tol", "random_state")
+        }
+        clf = _build_pa_estimator(
+            random_state=params.get("random_state", 42),
+            c_param=float(params.get("C", 1.0)),
+            max_iter=params.get("max_iter", 1000),
+            tol=params.get("tol", 1e-3),
+            pa_loss=str(params.get("loss", "hinge")),
+            **common,
+        )
         _restore_estimator_state(
             clf, state, est_type, _LINEAR_ARRAY_ATTRS, _LINEAR_SCALAR_ATTRS, is_fitted
         )
@@ -368,9 +448,7 @@ class OnlineClassifier:
         if self.choice == ClassifierChoice.SGD:
             self.clf: Any = SGDClassifier(loss="log_loss", random_state=random_state)
         elif self.choice == ClassifierChoice.PASSIVE_AGGRESSIVE:
-            self.clf = PassiveAggressiveClassifier(
-                C=1.0, max_iter=1000, tol=1e-3, random_state=random_state
-            )
+            self.clf = _build_pa_estimator(random_state=random_state)
         elif self.choice == ClassifierChoice.INCREMENTAL_KMEANS:
             k = n_clusters
             if k is None:
