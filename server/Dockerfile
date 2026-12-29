@@ -28,12 +28,9 @@ COPY server/src server/src
 # Non-editable install of all 6 libs + gateway into /install in a single resolve
 # so declared deps (incl. rio-tiler, sqlite-vec, onnxruntime, matplotlib, STAC)
 # are installed once without editable source links.
-# Pin scikit-learn<1.10 because libs/geolearn still imports
-# PassiveAggressiveClassifier (removed in scikit-learn 1.10.0).
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --upgrade pip \
  && pip install --prefix=/install \
-      "scikit-learn>=1.3,<1.10" \
       ./libs/geodomain \
       ./libs/geospatial_core \
       ./libs/data_engine \
