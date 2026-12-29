@@ -183,6 +183,8 @@ describe("online ingest", () => {
 
 class FakeEventSource extends EventTarget {
   static current: FakeEventSource;
+  static instances: FakeEventSource[] = [];
+  static OPEN = 1;
   static CLOSED = 2;
   readyState = 0;
   onopen?: () => void;
@@ -192,6 +194,7 @@ class FakeEventSource extends EventTarget {
   constructor(public url: string) {
     super();
     FakeEventSource.current = this;
+    FakeEventSource.instances.push(this);
   }
 
   progress(id: string, status: string, percent: number) {
@@ -199,10 +202,17 @@ class FakeEventSource extends EventTarget {
       data: JSON.stringify({ id, status, percent }),
     }));
   }
+
+  workspaceChanged(status: "open" | "closed") {
+    this.dispatchEvent(new MessageEvent("workspace_changed", {
+      data: JSON.stringify({ status }),
+    }));
+  }
 }
 
 describe("online job tracking", () => {
   async function onlineApi() {
+    FakeEventSource.instances = [];
     vi.stubGlobal("EventSource", FakeEventSource);
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
@@ -317,5 +327,115 @@ describe("online job tracking", () => {
     })));
     expect(fetchMock).toHaveBeenLastCalledWith("/api/v1/jobs/fast-job", expect.anything());
     expect(FakeEventSource.current.close).toHaveBeenCalledOnce();
+  });
+
+  it("multiplexes workspace and multiple job subscriptions over one EventSource until last unsubscribe", async () => {
+    const { subscribeJob, subscribeWorkspaceChanges, fetchMock } = await onlineApi();
+    fetchMock.mockResolvedValueOnce(Response.json({
+      id: "j2", status: "completed", percent: 100, result: { ok: true },
+    }));
+    const onWs = vi.fn();
+    const onJob1 = vi.fn();
+    const onJob2 = vi.fn();
+
+    const unsubWs = subscribeWorkspaceChanges(onWs);
+    const unsub1 = subscribeJob("j1", onJob1);
+    const unsub2 = subscribeJob("j2", onJob2);
+
+    expect(FakeEventSource.instances).toHaveLength(1);
+    const stream = FakeEventSource.current;
+    expect(stream.url).toBe("/api/v1/events");
+
+    stream.workspaceChanged("open");
+    stream.progress("j1", "running", 25);
+    stream.progress("j2", "completed", 100);
+    expect(onWs).toHaveBeenCalledWith("open");
+    expect(onJob1).toHaveBeenCalledWith(expect.objectContaining({ status: "running", progress: 25 }));
+    await vi.waitFor(() => expect(onJob2).toHaveBeenCalled());
+    // Shared stream stays open while workspace + j1 are still subscribed.
+    expect(stream.close).not.toHaveBeenCalled();
+
+    unsub1();
+    expect(stream.close).not.toHaveBeenCalled();
+    // Idempotent second unsubscribe must not tear down remaining listener.
+    unsub1();
+    expect(stream.close).not.toHaveBeenCalled();
+
+    unsubWs();
+    expect(stream.close).toHaveBeenCalledTimes(1);
+    void unsub2;
+  });
+
+  it("uses exponential reconnect backoff and resets delay after onopen", async () => {
+    const { subscribeWorkspaceChanges } = await onlineApi();
+    vi.useFakeTimers();
+    const unsub = subscribeWorkspaceChanges(vi.fn());
+    expect(FakeEventSource.instances).toHaveLength(1);
+
+    // 1st failure -> 1000 ms backoff
+    const s1 = FakeEventSource.current;
+    s1.readyState = FakeEventSource.CLOSED;
+    s1.onerror?.();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeEventSource.instances).toHaveLength(2);
+
+    // 2nd failure -> 2000 ms backoff
+    const s2 = FakeEventSource.current;
+    s2.readyState = FakeEventSource.CLOSED;
+    s2.onerror?.();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(FakeEventSource.instances).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeEventSource.instances).toHaveLength(3);
+
+    // Successful open resets backoff back to 1000 ms.
+    const s3 = FakeEventSource.current;
+    s3.readyState = FakeEventSource.OPEN;
+    s3.onopen?.();
+    s3.readyState = FakeEventSource.CLOSED;
+    s3.onerror?.();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(FakeEventSource.instances).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeEventSource.instances).toHaveLength(4);
+
+    unsub();
+    expect(FakeEventSource.current.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("immediately fetches job snapshot when joining an already-open shared stream", async () => {
+    const { subscribeJob, subscribeWorkspaceChanges, fetchMock } = await onlineApi();
+    fetchMock.mockResolvedValueOnce(Response.json({
+      id: "late-job", status: "completed", percent: 100, result: { ok: true },
+    }));
+    const unsubWs = subscribeWorkspaceChanges(vi.fn());
+    const stream = FakeEventSource.current;
+    stream.readyState = FakeEventSource.OPEN;
+    stream.onopen?.();
+
+    const onJob = vi.fn();
+    subscribeJob("late-job", onJob);
+    await vi.waitFor(() => expect(onJob).toHaveBeenCalledWith(expect.objectContaining({
+      status: "complete", progress: 100, result: { ok: true },
+    })));
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(stream.close).not.toHaveBeenCalled();
+
+    unsubWs();
+    expect(stream.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates throwing subscribers so sibling listeners still receive events", async () => {
+    const { subscribeWorkspaceChanges } = await onlineApi();
+    const good = vi.fn();
+    const u1 = subscribeWorkspaceChanges(() => { throw new Error("boom"); });
+    const u2 = subscribeWorkspaceChanges(good);
+    FakeEventSource.current.workspaceChanged("closed");
+    expect(good).toHaveBeenCalledWith("closed");
+    u1();
+    u2();
+    expect(FakeEventSource.current.close).toHaveBeenCalledTimes(1);
   });
 });

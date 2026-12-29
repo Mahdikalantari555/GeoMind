@@ -357,22 +357,172 @@ interface JobEvent {
 export const isTerminalJob = (status?: string) =>
   status === "complete" || status === "error" || status === "failed" || status === "cancelled";
 
+const SSE_BASE_BACKOFF_MS = 1000;
+const SSE_MAX_BACKOFF_MS = 30_000;
+
+type GatewayEventListener = (ev: MessageEvent) => void;
+
+interface GatewaySubscriptionOptions {
+  event: string;
+  onMessage: GatewayEventListener;
+  onOpen?: () => void;
+  onError?: () => void;
+}
+
+const sseListeners = new Map<string, Set<GatewayEventListener>>();
+const sseOpenListeners = new Set<() => void>();
+const sseErrorListeners = new Set<() => void>();
+const sseDomBindings = new Map<string, EventListener>();
+let sseStream: EventSource | undefined;
+let sseRetry: ReturnType<typeof setTimeout> | undefined;
+let sseAttempt = 0;
+
+function hasSseSubscribers(): boolean {
+  for (const set of sseListeners.values()) {
+    if (set.size > 0) return true;
+  }
+  return sseOpenListeners.size > 0 || sseErrorListeners.size > 0;
+}
+
+function bindSseEvent(stream: EventSource, event: string): void {
+  if (sseDomBindings.has(event)) return;
+  const handler: EventListener = (raw) => {
+    const ev = raw as MessageEvent;
+    const set = sseListeners.get(event);
+    if (!set) return;
+    for (const fn of [...set]) {
+      try {
+        fn(ev);
+      } catch {
+        /* isolate subscriber errors from other listeners */
+      }
+    }
+  };
+  sseDomBindings.set(event, handler);
+  stream.addEventListener(event, handler);
+}
+
+function teardownSse(): void {
+  if (sseRetry !== undefined) {
+    clearTimeout(sseRetry);
+    sseRetry = undefined;
+  }
+  sseAttempt = 0;
+  if (sseStream) {
+    const stream = sseStream;
+    sseStream = undefined;
+    stream.onopen = null;
+    stream.onerror = null;
+    for (const [event, handler] of sseDomBindings) {
+      stream.removeEventListener(event, handler);
+    }
+    stream.close();
+  }
+  sseDomBindings.clear();
+}
+
+function connectSse(): void {
+  if (sseStream || !hasSseSubscribers()) return;
+  const stream = new EventSource(`${API_BASE}/api/v1/events`);
+  sseStream = stream;
+  for (const event of sseListeners.keys()) {
+    bindSseEvent(stream, event);
+  }
+  stream.onopen = () => {
+    if (sseStream !== stream) return;
+    sseAttempt = 0;
+    if (sseRetry !== undefined) {
+      clearTimeout(sseRetry);
+      sseRetry = undefined;
+    }
+    for (const fn of [...sseOpenListeners]) {
+      try {
+        fn();
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+  };
+  stream.onerror = () => {
+    if (sseStream !== stream) return;
+    for (const fn of [...sseErrorListeners]) {
+      try {
+        fn();
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
+    // Transient disconnects use native retry. A failed HTTP handshake (e.g.
+    // proxy returning 502 while the gateway restarts) moves EventSource to
+    // CLOSED, which requires a fresh connection with exponential backoff.
+    if (hasSseSubscribers() && stream.readyState === EventSource.CLOSED && sseRetry === undefined) {
+      const delay = Math.min(SSE_MAX_BACKOFF_MS, SSE_BASE_BACKOFF_MS * 2 ** sseAttempt);
+      sseAttempt += 1;
+      stream.onopen = null;
+      stream.onerror = null;
+      for (const [event, handler] of sseDomBindings) {
+        stream.removeEventListener(event, handler);
+      }
+      sseDomBindings.clear();
+      stream.close();
+      sseStream = undefined;
+      sseRetry = setTimeout(() => {
+        sseRetry = undefined;
+        connectSse();
+      }, delay);
+    }
+  };
+}
+
+function subscribeGatewayEvent(opts: GatewaySubscriptionOptions): { unsubscribe: () => void; isOpen: boolean } {
+  let set = sseListeners.get(opts.event);
+  if (!set) {
+    set = new Set();
+    sseListeners.set(opts.event, set);
+  }
+  set.add(opts.onMessage);
+  if (opts.onOpen) sseOpenListeners.add(opts.onOpen);
+  if (opts.onError) sseErrorListeners.add(opts.onError);
+  if (sseStream) bindSseEvent(sseStream, opts.event);
+  else if (sseRetry === undefined) connectSse();
+
+  const isOpen = Boolean(sseStream && sseStream.readyState === EventSource.OPEN);
+  let removed = false;
+  const unsubscribe = () => {
+    if (removed) return;
+    removed = true;
+    const currentSet = sseListeners.get(opts.event);
+    if (currentSet) {
+      currentSet.delete(opts.onMessage);
+      if (currentSet.size === 0) {
+        sseListeners.delete(opts.event);
+        const handler = sseDomBindings.get(opts.event);
+        if (handler && sseStream) sseStream.removeEventListener(opts.event, handler);
+        sseDomBindings.delete(opts.event);
+      }
+    }
+    if (opts.onOpen) sseOpenListeners.delete(opts.onOpen);
+    if (opts.onError) sseErrorListeners.delete(opts.onError);
+    if (!hasSseSubscribers()) teardownSse();
+  };
+  return { unsubscribe, isOpen };
+}
+
 /** Subscribe to job progress; the returned function also stops a subscription early. */
 export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () => void {
   if (!gatewayUp) return () => {};
-  let es: EventSource | undefined;
-  let retry: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   let seen = 0;
   let snapshot: AbortController | undefined;
   let hydration: AbortController | undefined;
+  let releaseStream: (() => void) | undefined;
   const unsubscribe = () => {
     if (closed) return;
     closed = true;
     snapshot?.abort();
     hydration?.abort();
-    clearTimeout(retry);
-    es?.close();
+    releaseStream?.();
+    releaseStream = undefined;
   };
   const deliver = (payload: JobPayload, snapshotVersion?: number) => {
     if (closed || payload.id !== jobId) return;
@@ -415,49 +565,45 @@ export function subscribeJob(jobId: string, onEvent: (e: JobEvent) => void): () 
       result: payload.result,
     });
   };
-  const connect = () => {
-    if (closed) return;
-    const stream = new EventSource(`${API_BASE}/api/v1/events`);
-    es = stream;
-    stream.addEventListener("job.progress", (ev) => {
+  const fetchSnapshot = () => {
+    if (closed || hydration) return;
+    // A fast job can finish between the POST and the SSE handshake. The
+    // snapshot also picks up events missed during an automatic reconnect.
+    snapshot?.abort();
+    const ctrl = new AbortController();
+    snapshot = ctrl;
+    const version = seen;
+    const path = `/jobs/${encodeURIComponent(jobId)}`;
+    void fetch(`${API_BASE}/api/v1${path}`, { signal: ctrl.signal })
+      .then(async (response) => {
+        if (response.status === 404) {
+          return { id: jobId, status: "error", error: "Job no longer exists on the gateway." };
+        }
+        return readJson<JobPayload>(response, `GET ${path}`);
+      })
+      .then((payload) => { if (!ctrl.signal.aborted) deliver(payload, version); })
+      .catch(() => { /* the stream remains the primary source of progress */ });
+  };
+  const sub = subscribeGatewayEvent({
+    event: "job.progress",
+    onMessage: (ev) => {
       let payload: JobPayload;
       try {
-        payload = JSON.parse((ev as MessageEvent).data) as JobPayload;
+        payload = JSON.parse(ev.data) as JobPayload;
       } catch {
         return; // malformed event
       }
       if (payload) deliver(payload);
-    });
-    stream.onopen = () => {
-      if (closed || hydration || es !== stream) return;
-      // A fast job can finish between the POST and the SSE handshake. The
-      // snapshot also picks up events missed during an automatic reconnect.
-      snapshot?.abort();
-      const ctrl = new AbortController();
-      snapshot = ctrl;
-      const version = seen;
-      const path = `/jobs/${encodeURIComponent(jobId)}`;
-      void fetch(`${API_BASE}/api/v1${path}`, { signal: ctrl.signal })
-        .then(async (response) => {
-          if (response.status === 404) {
-            return { id: jobId, status: "error", error: "Job no longer exists on the gateway." };
-          }
-          return readJson<JobPayload>(response, `GET ${path}`);
-        })
-        .then((payload) => { if (!ctrl.signal.aborted) deliver(payload, version); })
-        .catch(() => { /* the stream remains the primary source of progress */ });
-    };
-    stream.onerror = () => {
-      if (closed || hydration || es !== stream) return;
+    },
+    onOpen: fetchSnapshot,
+    onError: () => {
+      if (closed || hydration) return;
       snapshot?.abort();
       onEvent({ progress: 0, status: "reconnecting" });
-      // Transient disconnects use native retry. A failed HTTP handshake (for
-      // example the proxy returning 502 while the gateway restarts) can make
-      // EventSource CLOSED, which requires a fresh connection.
-      if (!closed && stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, 2000);
-    };
-  };
-  connect();
+    },
+  });
+  releaseStream = sub.unsubscribe;
+  if (sub.isOpen) fetchSnapshot();
   return unsubscribe;
 }
 
@@ -950,32 +1096,17 @@ export function closeWorkspace(): Promise<{ status: string }> {
  */
 export function subscribeWorkspaceChanges(onChange: (status: "open" | "closed") => void): () => void {
   if (!gatewayConfigured) return () => {};
-  let closed = false;
-  let es: EventSource | undefined;
-  let retry: ReturnType<typeof setTimeout> | undefined;
-  const connect = () => {
-    if (closed) return;
-    const stream = new EventSource(`${API_BASE}/api/v1/events`);
-    es = stream;
-    stream.addEventListener("workspace_changed", (ev) => {
+  return subscribeGatewayEvent({
+    event: "workspace_changed",
+    onMessage: (ev) => {
       try {
-        const payload = JSON.parse((ev as MessageEvent).data) as { status?: string };
+        const payload = JSON.parse(ev.data) as { status?: string };
         onChange(payload.status === "open" ? "open" : "closed");
       } catch {
         /* malformed event */
       }
-    });
-    stream.onerror = () => {
-      if (closed || es !== stream) return;
-      if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, 3000);
-    };
-  };
-  connect();
-  return () => {
-    closed = true;
-    if (retry) clearTimeout(retry);
-    es?.close();
-  };
+    },
+  }).unsubscribe;
 }
 
 export interface AgentStreamEvent {
