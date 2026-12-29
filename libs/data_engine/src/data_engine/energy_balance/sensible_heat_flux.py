@@ -212,15 +212,18 @@ class SensibleHeatFlux:
         rah: np.ndarray,
         rho: np.ndarray,
         ta_kelvin: np.ndarray,
-        z_measure: float = 2.0
+        z_measure: float = 2.0,
+        u_star: np.ndarray | None = None,
     ) -> np.ndarray:
         """
-        Calculate stability parameter (z/L).
+        Calculate dimensionless Monin-Obukhov stability parameter (z/L).
 
-        z/L = g * z * H / (ρ * cp * T * u*³)
+        z/L = -(k * g * z * H) / (rho * cp * T * u*^3)
 
-        Simplified for iterative solution:
-        z/L ≈ g * z * rah * H / (ρ * cp * T * k² * u²)
+        Sign convention:
+            - z/L < 0: unstable (daytime convection, H > 0)
+            - z/L = 0: neutral (H = 0)
+            - z/L > 0: stable (nighttime / advection, H < 0)
 
         Args:
             H: Sensible heat flux (W/m²)
@@ -228,66 +231,71 @@ class SensibleHeatFlux:
             rho: Air density (kg/m³)
             ta_kelvin: Air temperature (K)
             z_measure: Measurement height (m)
+            u_star: Friction velocity (m/s). If omitted, estimated from rah
+                via typical log-profile ratio (ln((z-d)/z0h) ~ 5).
 
         Returns:
-            Stability parameter (z/L)
+            Stability parameter (z/L), dimensionless, clamped to [-5.0, 5.0]
         """
-        # Richardson number approximation
-        richardson = (
-            GRAVITATIONAL_ACCELERATION * z_measure * H /
-            (ta_kelvin * AIR_SPECIFIC_HEAT * np.maximum(rah, 1.0))
-        )
+        rho_safe = np.maximum(rho, 0.1)
+        ta_safe = np.maximum(ta_kelvin, 100.0)
+        if u_star is None:
+            u_star_safe = np.maximum(5.0 / (VON_KARMAN * np.maximum(rah, 1.0)), 0.05)
+        else:
+            u_star_safe = np.maximum(u_star, 0.05)
 
-        # Convert to z/L (approximate relationship)
-        z_L = richardson * 10  # Empirical scaling
+        with np.errstate(divide='ignore', invalid='ignore'):
+            z_L = -(
+                VON_KARMAN * GRAVITATIONAL_ACCELERATION * z_measure * H
+            ) / (rho_safe * AIR_SPECIFIC_HEAT * ta_safe * (u_star_safe ** 3))
 
-        return z_L
+        return np.where(np.isfinite(z_L), np.clip(z_L, -5.0, 5.0), np.nan)
 
     def calculate_psi_functions(
         self,
         z_L: np.ndarray,
-        z: float
+        z: float = 2.0
     ) -> tuple[np.ndarray, np.ndarray]:
         """
-        Calculate stability correction functions (ψ_m, ψ_h).
+        Calculate stability correction functions (ψ_m, ψ_h) using Paulson (1970).
 
         For unstable conditions (z/L < 0):
+            x = (1 - 16 * z/L)^0.25
+            y = (1 - 16 * z/L)^0.5
             ψ_m = 2 * ln((1 + x)/2) + ln((1 + x²)/2) - 2*atan(x) + π/2
-            ψ_h = 2 * ln((1 + y)/2) + ln((1 + y²)/2)
-
-            where x = (1 - 16*z/L)^0.25, y = (1 - 16*z/L)^0.5
+            ψ_h = 2 * ln((1 + y)/2)
 
         For stable conditions (z/L > 0):
-            ψ_m = ψ_h = -β * z/L
+            ψ_m = ψ_h = -5 * min(z/L, 5.0)
 
         Args:
-            z_L: Stability parameter (z/L)
-            z: Reference height (m)
+            z_L: Dimensionless stability parameter (z/L)
+            z: Retained for API compatibility (unused because z_L is dimensionless)
 
         Returns:
             Tuple of (ψ_m, ψ_h) arrays
         """
-        psi_m = np.zeros_like(z_L, dtype=np.float64)
-        psi_h = np.zeros_like(z_L, dtype=np.float64)
+        _ = z
+        z_L_arr = np.asarray(z_L, dtype=np.float64)
+        psi_m = np.zeros_like(z_L_arr, dtype=np.float64)
+        psi_h = np.zeros_like(z_L_arr, dtype=np.float64)
 
-        # Unstable conditions (daytime, convective)
-        unstable_mask = z_L < 0
+        nan_mask = ~np.isfinite(z_L_arr)
+        psi_m[nan_mask] = np.nan
+        psi_h[nan_mask] = np.nan
+
+        # Unstable conditions (daytime, convective: z/L < 0)
+        unstable_mask = np.isfinite(z_L_arr) & (z_L_arr < 0)
 
         if np.any(unstable_mask):
-            z_L_unstable = np.abs(z_L[unstable_mask])
+            z_L_unstable = np.clip(z_L_arr[unstable_mask], -5.0, 0.0)
 
-            # Calculate x and y, ensuring argument is non-negative
-            x_arg = np.maximum(0.0, 1.0 - 16.0 * z_L_unstable / z)
-            y_arg = np.maximum(0.0, 1.0 - 16.0 * z_L_unstable / z)
-
+            # For z/L < 0, 1 - 16 * (z/L) = 1 + 16 * |z/L| > 1
+            x_arg = 1.0 - 16.0 * z_L_unstable
             x = x_arg ** 0.25
-            y = y_arg ** 0.5
+            y = x_arg ** 0.5
 
-            # Clip values to avoid numerical issues
-            x = np.clip(x, 0.0, 10.0)
-            y = np.clip(y, 0.0, 10.0)
-
-            # Stability corrections for momentum
+            # Stability corrections for momentum (Paulson 1970)
             psi_m_unstable = (
                 2.0 * np.log((1.0 + x) / 2.0) +
                 np.log((1.0 + x**2) / 2.0) -
@@ -295,23 +303,19 @@ class SensibleHeatFlux:
                 np.pi / 2.0
             )
 
-            # Stability corrections for heat
-            psi_h_unstable = (
-                2.0 * np.log((1.0 + y) / 2.0) +
-                np.log((1.0 + y**2) / 2.0)
-            )
+            # Stability corrections for heat (Paulson 1970)
+            psi_h_unstable = 2.0 * np.log((1.0 + y) / 2.0)
 
             psi_m[unstable_mask] = psi_m_unstable
             psi_h[unstable_mask] = psi_h_unstable
 
-        # Stable conditions (nighttime, stable)
-        stable_mask = z_L > 0
+        # Stable conditions (nighttime / advection: z/L > 0)
+        stable_mask = np.isfinite(z_L_arr) & (z_L_arr > 0)
 
         if np.any(stable_mask):
-            z_L_stable = z_L[stable_mask]
+            z_L_stable = np.minimum(z_L_arr[stable_mask], 5.0)
 
-            # Simple linear correction for stable conditions
-            beta = 5.0  # Empirical coefficient
+            beta = 5.0
             psi_m[stable_mask] = -beta * z_L_stable
             psi_h[stable_mask] = -beta * z_L_stable
 
@@ -355,9 +359,10 @@ class SensibleHeatFlux:
         # Ensure displacement height doesn't exceed measurement heights
         d_safe = np.minimum(d, z_wind - z0m_safe - 0.1)  # Leave margin
 
-        # Calculate log profiles with stability corrections
-        ln_zm_z0m = np.log(np.maximum((z_wind - d_safe) / z0m_safe, 1.001)) - psi_m
-        ln_zh_z0h = np.log(np.maximum((z_temp - d_safe) / z0h_safe, 1.001)) - psi_h
+        # Calculate log profiles with stability corrections (floor prevents sign flip
+        # under strong convective instability where psi can approach ln((z-d)/z0))
+        ln_zm_z0m = np.maximum(np.log(np.maximum((z_wind - d_safe) / z0m_safe, 1.001)) - psi_m, 0.1)
+        ln_zh_z0h = np.maximum(np.log(np.maximum((z_temp - d_safe) / z0h_safe, 1.001)) - psi_h, 0.1)
 
         # Calculate rah
         rah = (ln_zm_z0m * ln_zh_z0h) / (k2 * np.maximum(u, 0.1))
@@ -458,31 +463,40 @@ class SensibleHeatFlux:
         Returns:
             Aerodynamic resistance with stability corrections (s/m)
         """
-        # Start with neutral rah
+        # Start with neutral rah and zero momentum stability correction
         rah = self.calculate_neutral_rah(
             z0m, z0h, d, u, z_wind, z_temp
         )
+        z0m_safe = np.maximum(z0m, 0.0001)
+        d_safe = np.minimum(d, z_wind - z0m_safe - 0.1)
+        ln_zm_z0m_neutral = np.log(np.maximum((z_wind - d_safe) / z0m_safe, 1.001))
+        psi_m = np.zeros_like(rah, dtype=np.float64)
 
-        # Iterative stability correction
+        # Iterative Monin-Obukhov stability correction
         for _ in range(self.config.stability_iterations):
-            # Calculate stability parameter
-            z_L = self.calculate_stability_parameter(
-                H, rah, rho, ta_kelvin, z_temp
-            )
+            denom = np.maximum(ln_zm_z0m_neutral - psi_m, 0.1)
+            u_star = np.maximum(VON_KARMAN * np.maximum(u, 0.1) / denom, 0.05)
 
-            # Calculate stability corrections
-            psi_m, psi_h = self.calculate_psi_functions(z_L, z_temp)
+            # Calculate stability parameter z_h / L and scale to wind height z_m / L
+            z_L_h = self.calculate_stability_parameter(
+                H, rah, rho, ta_kelvin, z_temp, u_star=u_star
+            )
+            z_L_m = z_L_h * (z_wind / max(z_temp, 0.1))
+
+            # Evaluate momentum correction at z_wind and heat correction at z_temp
+            psi_m, _ = self.calculate_psi_functions(z_L_m, z_wind)
+            _, psi_h = self.calculate_psi_functions(z_L_h, z_temp)
 
             # Update rah with corrections
             rah_new = self.calculate_stable_rah(
                 z0m, z0h, d, u, psi_m, psi_h, z_wind, z_temp
             )
 
-            # Check convergence
+            # Check convergence (ignore NaN pixels)
             rah_diff = np.abs(rah_new - rah)
             rah = rah_new
 
-            if np.max(rah_diff) < 0.1:
+            if np.all(np.isnan(rah_diff)) or float(np.nanmax(rah_diff)) < 0.1:
                 break
 
         return rah
