@@ -150,7 +150,7 @@ class EdgeLoader:
         intercept_file = self.output_dir / "intercept.npy"
 
         if weights_file.exists():
-            self._weights: np.ndarray = np.load(weights_file)
+            self._weights: np.ndarray = np.load(weights_file, allow_pickle=False)
         elif data.get("weights"):
             raw_w = np.frombuffer(base64.b64decode(data["weights"]), dtype=np.float32)
             n_rows = 1 if self.n_classes == 2 else self.n_classes
@@ -159,7 +159,7 @@ class EdgeLoader:
             raise ValueError("No weights found in edge bundle")
 
         if intercept_file.exists():
-            self._intercept: np.ndarray = np.load(intercept_file)
+            self._intercept: np.ndarray = np.load(intercept_file, allow_pickle=False)
         elif data.get("intercept"):
             self._intercept = np.frombuffer(
                 base64.b64decode(data["intercept"]), dtype=np.float32

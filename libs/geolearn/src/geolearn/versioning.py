@@ -24,7 +24,7 @@ class ModelVersion:
     version: int
     timestamp: str  # ISO 8601
     n_samples: int
-    sha256: str  # of the pkl file
+    sha256: str  # of the serialized model file
     feedback_ids: list[str] = field(default_factory=list)
 
 
@@ -257,14 +257,14 @@ class ModelVersionManager:
         # Windows forbids ':' in filenames — sanitize for the on-disk
         # artifact only; the DB keeps the canonical ISO timestamp.
         file_stamp = timestamp.replace(":", "-")
-        filename = f"{next_v:04d}_{file_stamp}.pkl"
+        filename = f"{next_v:04d}_{file_stamp}.json"
         file_path = key_dir / filename
 
         classifier.save(file_path)
         sha256 = hashlib.sha256(file_path.read_bytes()).hexdigest()
 
-        # Update the active classifier.pkl link/copy
-        shutil.copy2(file_path, key_dir / "classifier.pkl")
+        # Update the active classifier.json copy
+        shutil.copy2(file_path, key_dir / "classifier.json")
 
         fb_ids_list = list(feedback_ids) if feedback_ids else []
         fb_ids_json = json.dumps(fb_ids_list) if fb_ids_list else None
@@ -308,7 +308,7 @@ class ModelVersionManager:
         )
 
     def active_hash(self, key: tuple[str, ...]) -> str | None:
-        path = self._key_dir(key) / "classifier.pkl"
+        path = self._key_dir(key) / "classifier.json"
         return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
     def list_versions(
@@ -406,7 +406,7 @@ class ModelVersionManager:
         if row is None:
             # Check if file exists on disk. Same-second saves append a unique
             # suffix, so prefer the exact timestamp-ordered newest file.
-            matches = sorted(key_dir.glob(f"{version:04d}_*.pkl"), reverse=True)
+            matches = sorted(key_dir.glob(f"{version:04d}_*.json"), reverse=True)
             if not matches:
                 logger.warning(
                     "Rollback target version %d for key %s not found",
@@ -437,17 +437,17 @@ class ModelVersionManager:
             logger.error("Failed to load rollback model: %s", e)
             return False
 
-        # Overwrite active classifier.pkl
-        active_pkl = key_dir / "classifier.pkl"
+        # Overwrite active classifier.json
+        active_model = key_dir / "classifier.json"
         from_version: int | None = None
-        if active_pkl.exists():
-            active_sha = hashlib.sha256(active_pkl.read_bytes()).hexdigest()
+        if active_model.exists():
+            active_sha = hashlib.sha256(active_model.read_bytes()).hexdigest()
             for v in self.list_versions(norm_key):
                 if v.sha256 == active_sha:
                     from_version = v.version
                     break
 
-        shutil.copy2(target_path, active_pkl)
+        shutil.copy2(target_path, active_model)
 
         now = datetime.now(timezone.utc).isoformat()
         reason_text = reason or f"Rollback to version {version}"
@@ -530,15 +530,15 @@ class ModelVersionManager:
                 key_str = f"{crop}__{region}__{sub_region}" if sub_region else f"{crop}__{region}"
                 key_dir = self._key_dir(norm_key)
 
-                active_pkl = key_dir / "classifier.pkl"
+                active_model = key_dir / "classifier.json"
                 from_version: int | None = None
-                if active_pkl.exists():
-                    active_sha = hashlib.sha256(active_pkl.read_bytes()).hexdigest()
+                if active_model.exists():
+                    active_sha = hashlib.sha256(active_model.read_bytes()).hexdigest()
                     for v in self.list_versions(norm_key):
                         if v.sha256 == active_sha:
                             from_version = v.version
                             break
-                    active_pkl.unlink(missing_ok=True)
+                    active_model.unlink(missing_ok=True)
 
                 now = datetime.now(timezone.utc).isoformat()
                 reason_text = reason or f"Revoked feedback {revoked_feedback_id}: deactivated version 1"
@@ -599,7 +599,7 @@ class ModelVersionManager:
                     p.unlink(missing_ok=True)
                 else:
                     key_dir = self._key_dir(norm_key)
-                    for f in key_dir.glob(f"{v.version:04d}_*.pkl"):
+                    for f in key_dir.glob(f"{v.version:04d}_*.json"):
                         f.unlink(missing_ok=True)
 
                 conn.execute(
@@ -621,7 +621,7 @@ class ModelVersionManager:
         if not self.models_dir.exists():
             return
 
-        version_regex = re.compile(r"^(\d{4})_(.+)\.pkl$")
+        version_regex = re.compile(r"^(\d{4})_(.+)\.json$")
         with connect_db(self.db_path) as conn:
             for key_dir in self.models_dir.iterdir():
                 if not key_dir.is_dir() or "__" not in key_dir.name:
@@ -629,10 +629,10 @@ class ModelVersionManager:
                 crop, region = key_dir.name.split("__", 1)
                 sub_region = region.split("__", 1)[1] if "__" in region else None
                 region = region.split("__", 1)[0]
-                for pkl_file in key_dir.glob("*.pkl"):
-                    if pkl_file.name == "classifier.pkl":
+                for model_file in key_dir.glob("*.json"):
+                    if model_file.name == "classifier.json":
                         continue
-                    m = version_regex.match(pkl_file.name)
+                    m = version_regex.match(model_file.name)
                     if not m:
                         continue
                     version = int(m.group(1))
@@ -646,13 +646,13 @@ class ModelVersionManager:
                         (crop, region, version, sub_region, sub_region),
                     )
                     if cur.fetchone() is None:
-                        sha256 = hashlib.sha256(pkl_file.read_bytes()).hexdigest()
+                        sha256 = hashlib.sha256(model_file.read_bytes()).hexdigest()
                         conn.execute(
                             """
                             INSERT OR REPLACE INTO model_versions
                             (key_crop, key_region, sub_region, key, version, timestamp, n_samples, sha256, file_path)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
-                            (crop, region, sub_region, key_dir.name, version, ts, 0, sha256, str(pkl_file)),
+                            (crop, region, sub_region, key_dir.name, version, ts, 0, sha256, str(model_file)),
                         )
             conn.commit()

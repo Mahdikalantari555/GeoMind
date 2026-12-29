@@ -93,17 +93,25 @@ class ClassifierStore:
                 conn.execute("ALTER TABLE classifier_state_v2 RENAME TO classifier_state")
             conn.commit()
 
-    def _model_path(self, key: tuple[str, ...] | str) -> Path:
+    def _model_path(self, key: tuple[str, ...] | str, filename: str = "classifier.json") -> Path:
         crop, region, sub_region = parse_hierarchical_key(key)
         if sub_region:
-            path = self.models_dir / f"{crop}__{region}__{sub_region}" / "classifier.pkl"
+            path = self.models_dir / f"{crop}__{region}__{sub_region}" / filename
         else:
-            path = self.models_dir / f"{crop}__{region}" / "classifier.pkl"
+            path = self.models_dir / f"{crop}__{region}" / filename
         # Defence in depth: even if key validation regresses, never let a
         # resolved model path leave the models directory (S-023).
         if not path.resolve().is_relative_to(self.models_dir.resolve()):
             raise ValueError(f"model path outside models_dir: {path}")
         return path
+
+    def _refuse_legacy_pickle(self, key: tuple[str, ...] | str) -> None:
+        legacy_path = self._model_path(key, filename="classifier.pkl")
+        if legacy_path.exists():
+            raise ValueError(
+                f"Refusing to load legacy pickle model artifact at {legacy_path}; "
+                "retrain and save using safe JSON format"
+            )
 
     def get_or_create_key(
         self, crop_type: str, region: str, sub_region: str | None = None
@@ -112,6 +120,7 @@ class ClassifierStore:
         if sub_region is not None:
             sub_path = self._model_path(key)
             if not sub_path.exists():
+                self._refuse_legacy_pickle(key)
                 parent_key = build_hierarchical_key(crop_type, region)
                 parent_path = self._model_path(parent_key)
                 if parent_path.exists():
@@ -119,6 +128,8 @@ class ClassifierStore:
                     if parent_clf.is_fitted:
                         child_clf = transfer_weights(parent_clf)
                         self.save_classifier(key, child_clf, n_samples=0)
+                else:
+                    self._refuse_legacy_pickle(parent_key)
         return key
 
     def select_key(
@@ -142,6 +153,7 @@ class ClassifierStore:
         path = self._model_path(key)
         if path.exists():
             return OnlineClassifier.load(path)
+        self._refuse_legacy_pickle(key)
 
         parent_key = get_parent_key(key)
         if parent_key is not None:
@@ -152,10 +164,13 @@ class ClassifierStore:
                     child_clf = transfer_weights(parent_clf)
                     self.save_classifier(key, child_clf, n_samples=0)
                     return child_clf
+            self._refuse_legacy_pickle(parent_key)
 
-        fallback_path = self._model_path(("unknown", "global"))
+        fallback_key = ("unknown", "global")
+        fallback_path = self._model_path(fallback_key)
         if fallback_path.exists():
             return OnlineClassifier.load(fallback_path)
+        self._refuse_legacy_pickle(fallback_key)
         return OnlineClassifier()
 
     def save_classifier(

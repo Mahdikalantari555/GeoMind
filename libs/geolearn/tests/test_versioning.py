@@ -21,9 +21,9 @@ def test_version_save_and_list(tmp_path):
 
     # Verify file pattern on disk
     key_dir = mgr._key_dir(key)
-    pkl_files = list(key_dir.glob("0001_*.pkl"))
-    assert len(pkl_files) == 1
-    assert (key_dir / "classifier.pkl").exists()
+    model_files = list(key_dir.glob("0001_*.json"))
+    assert len(model_files) == 1
+    assert (key_dir / "classifier.json").exists()
 
     # Save second version
     clf2 = OnlineClassifier(random_state=42)
@@ -58,7 +58,7 @@ def test_rollback_to_prior_version(tmp_path):
     mgr.save_version(key, clf2, n_samples=2)
 
     # Currently active classifier is Version 2
-    active_clf = OnlineClassifier.load(mgr._key_dir(key) / "classifier.pkl")
+    active_clf = OnlineClassifier.load(mgr._key_dir(key) / "classifier.json")
     assert list(active_clf.predict([[1.0, 0.0]])) == [1]
 
     # Rollback to Version 1
@@ -66,7 +66,7 @@ def test_rollback_to_prior_version(tmp_path):
     assert ok is True
 
     # Active classifier should now predict like Version 1
-    restored_clf = OnlineClassifier.load(mgr._key_dir(key) / "classifier.pkl")
+    restored_clf = OnlineClassifier.load(mgr._key_dir(key) / "classifier.json")
     assert list(restored_clf.predict([[1.0, 0.0]])) == [0]
 
     # Check rollback_history recorded in DB
@@ -105,7 +105,7 @@ def test_garbage_collection_keeps_last_10(tmp_path):
     # Versions 1, 2, 3 must be deleted from disk
     key_dir = mgr._key_dir(key)
     for v in [1, 2, 3]:
-        matching = list(key_dir.glob(f"{v:04d}_*.pkl"))
+        matching = list(key_dir.glob(f"{v:04d}_*.json"))
         assert len(matching) == 0
 
     # Rollback to deleted version returns False
@@ -172,15 +172,15 @@ def test_rollback_feedback_version_1_deactivates(tmp_path):
     clf.fit([[1.0, 2.0], [-1.0, -2.0]], [1, 0])
     mgr.save_version(key, clf, n_samples=2, feedback_ids=["fb_bad_init"])
 
-    active_pkl = mgr._key_dir(key) / "classifier.pkl"
-    assert active_pkl.exists()
+    active_model = mgr._key_dir(key) / "classifier.json"
+    assert active_model.exists()
 
     res = mgr.rollback_feedback("fb_bad_init", reason="Revoked initial bad feedback")
     assert len(res) == 1
     assert res[0] == (key, 0)
 
-    # Active pickle should be removed
-    assert not active_pkl.exists()
+    # Active model artifact should be removed
+    assert not active_model.exists()
 
     # State in classifier_state should be cleared
     with sqlite3.connect(mgr.db_path) as conn:

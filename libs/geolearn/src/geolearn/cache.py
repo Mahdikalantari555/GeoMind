@@ -4,10 +4,36 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import joblib
 import numpy as np
 
 from geolearn.db import connect_db
+
+
+def _serialize_vector(vec: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    np.save(buf, vec, allow_pickle=False)
+    return buf.getvalue()
+
+
+def _deserialize_vector(blob: Any) -> np.ndarray:
+    if not isinstance(blob, (bytes, bytearray, memoryview)):
+        raise TypeError("Refusing to load non-bytes embedding payload")
+    raw = bytes(blob)
+    if not raw.startswith(b"\x93NUMPY"):
+        raise ValueError(
+            "Refusing to load unsafe or legacy pickled embedding payload; re-index embeddings"
+        )
+    try:
+        arr = np.load(io.BytesIO(raw), allow_pickle=False)
+    except Exception as exc:
+        raise ValueError("Failed to load safe NumPy embedding payload") from exc
+    if (
+        not isinstance(arr, np.ndarray)
+        or arr.dtype == object
+        or arr.dtype.kind not in ("f", "i", "u")
+    ):
+        raise ValueError(f"Unsupported embedding dtype: {getattr(arr, 'dtype', type(arr))}")
+    return np.asarray(arr, dtype=np.float32)
 
 
 class EmbeddingCache:
@@ -59,9 +85,7 @@ class EmbeddingCache:
         label: int | None = None,
     ) -> None:
         vec_f32 = np.asarray(vector, dtype=np.float32)
-        buf = io.BytesIO()
-        joblib.dump(vec_f32, buf)
-        blob = buf.getvalue()
+        blob = _serialize_vector(vec_f32)
         now = datetime.now(timezone.utc).isoformat()
         with connect_db(self.db_path) as conn:
             conn.execute(
@@ -100,9 +124,7 @@ class EmbeddingCache:
             row = cursor.fetchone()
             if row is None:
                 return None
-            buf = io.BytesIO(row[0])
-            arr = joblib.load(buf)
-            return np.asarray(arr, dtype=np.float32)
+            return _deserialize_vector(row[0])
 
     def nn_lookup(
         self, vector: np.ndarray | list[float], k: int = 3
@@ -116,7 +138,7 @@ class EmbeddingCache:
                 for asset_id, blob in conn.execute(
                     "SELECT asset_id, embedding FROM embedding_cache ORDER BY asset_id"
                 ):
-                    rows.append(np.asarray(joblib.load(io.BytesIO(blob)), dtype=np.float32))
+                    rows.append(_deserialize_vector(blob))
                     ids.append(asset_id)
                 if rows:
                     width = max(row.size for row in rows)
@@ -135,8 +157,8 @@ class EmbeddingCache:
         width = min(vec_f32.size, matrix.shape[1])
         probe = np.zeros(matrix.shape[1], dtype=np.float32)
         probe[:width] = vec_f32.ravel()[:width]
-        # One vectorised distance computation instead of one DB row + joblib
-        # load per candidate.
+        # One vectorised distance computation instead of one DB row + array
+        # decode per candidate.
         padded = matrix
         dists = np.linalg.norm(padded - probe, axis=1)
         order = np.argsort(dists)[:k]

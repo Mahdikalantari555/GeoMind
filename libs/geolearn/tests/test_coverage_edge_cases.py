@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+
 from geolearn.classifier import ClassifierChoice, OnlineClassifier
 from geolearn.confidence import ConfidenceModel, shannon_entropy
 from geolearn.frozen_adapter import FrozenEmbeddingAdapter
@@ -57,11 +58,11 @@ def test_classifier_kmeans_and_setstate_branches(tmp_path: Path) -> None:
     assert empty_clf.n_samples_ == 0
     assert empty_clf.random_state == 42
 
-    # Save and load with invalid object
+    # Legacy pickle payloads are explicitly rejected (ML-01)
     bad_file = tmp_path / "bad.pkl"
     with open(bad_file, "wb") as f:
         pickle.dump({"not": "a classifier"}, f)
-    with pytest.raises(TypeError, match="Loaded object is not OnlineClassifier"):
+    with pytest.raises(ValueError, match="Refusing to load non-JSON or legacy pickle"):
         OnlineClassifier.load(bad_file)
 
 
@@ -135,7 +136,7 @@ def test_version_manager_rollback_and_sync(tmp_path: Path) -> None:
 
     # Create dummy disk version to test _sync_disk_versions
     key_dir = vm._key_dir(key)
-    disk_v99 = key_dir / "0099_2026-01-01T00-00-00Z.pkl"
+    disk_v99 = key_dir / "0099_2026-01-01T00-00-00Z.json"
     clf.save(disk_v99)
     # Sync disk versions
     vm._sync_disk_versions()

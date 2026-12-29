@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 import pickle
 from typing import Any
 
 import numpy as np
 import pytest
-from geolearn.classifier import ClassifierChoice, OnlineClassifier
-from geolearn.exceptions import ClassifierNotTrainedError
 from sklearn.cluster import MiniBatchKMeans
 from sklearn.linear_model import PassiveAggressiveClassifier, SGDClassifier
+
+from geolearn.classifier import ClassifierChoice, OnlineClassifier
+from geolearn.exceptions import ClassifierNotTrainedError
 
 
 def test_classifier_choice_enum() -> None:
@@ -244,31 +246,32 @@ def test_supervised_requires_y() -> None:
             clf.partial_fit([[1.0, 1.0]])
 
 
-def test_backward_compatibility_v1_saved_model(tmp_path: Any) -> None:
-    class OldOnlineClassifierV1:
-        def __init__(self) -> None:
-            self.classes_ = [0, 1]
-            self.clf = SGDClassifier(loss="log_loss", random_state=42)
-            self.is_fitted = True
-
-    old_obj = OldOnlineClassifierV1()
+def test_legacy_pickled_v1_model_rejected(tmp_path: Any) -> None:
+    clf = OnlineClassifier()
     X = np.array([[1.0, 1.0], [-1.0, -1.0]])
     y = np.array([1, 0])
-    old_obj.clf.fit(X, y)
+    clf.fit(X, y)
 
     v1_file = tmp_path / "v1_legacy.pkl"
     with open(v1_file, "wb") as f:
-        new_clf = OnlineClassifier()
-        if "choice" in new_clf.__dict__:
-            del new_clf.__dict__["choice"]
-        if "n_samples_" in new_clf.__dict__:
-            del new_clf.__dict__["n_samples_"]
-        new_clf.classes_ = [0, 1]
-        new_clf.clf = old_obj.clf
-        new_clf.is_fitted = True
-        pickle.dump(new_clf, f)
+        pickle.dump(clf, f)
 
-    loaded = OnlineClassifier.load(v1_file)
+    with pytest.raises(ValueError, match="Refusing to load non-JSON or legacy pickle"):
+        OnlineClassifier.load(v1_file)
+
+
+def test_safe_json_minimal_v1_defaults(tmp_path: Any) -> None:
+    clf = OnlineClassifier(random_state=42)
+    clf.fit(np.array([[1.0, 1.0], [-1.0, -1.0]]), np.array([1, 0]))
+    model_file = tmp_path / "minimal_v1.json"
+    clf.save(model_file)
+
+    payload = json.loads(model_file.read_text(encoding="utf-8"))
+    for optional_key in ("choice", "n_samples_", "_n_clusters_param", "random_state", "association_map"):
+        payload.pop(optional_key, None)
+    model_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    loaded = OnlineClassifier.load(model_file)
     assert loaded.choice == ClassifierChoice.SGD
     assert loaded.n_samples_ == 0
     assert loaded.is_fitted
