@@ -323,7 +323,7 @@ export function ProviderPicker() {
             ))}
         </>
       )}
-      <p role="status">{busy ? s.t("providerConnecting") : message}</p>
+      <p role="status" dir="auto">{busy ? s.t("providerConnecting") : message}</p>
     </fieldset>
   );
 }

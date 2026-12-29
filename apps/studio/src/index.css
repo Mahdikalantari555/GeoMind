@@ -180,8 +180,9 @@ body {
   color: var(--color-brand-700);
 }
 
+:root.dark .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button,
 :root.dark .maplibregl-ctrl-attrib-button {
-  background-color: var(--color-surface);
+  background-color: transparent;
   filter: invert(0.88);
 }
 

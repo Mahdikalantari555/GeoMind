@@ -247,7 +247,7 @@ export function MapView() {
           type="button"
           onClick={() => setMobileLayersOpen(true)}
           aria-label={s.t("layers")}
-          className="absolute start-3 bottom-11 z-10 flex items-center gap-1.5 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-[12px] font-medium shadow-sm backdrop-blur focus-visible:outline-2 focus-visible:outline-brand md:hidden"
+          className="absolute start-3 bottom-[92px] z-10 flex items-center gap-1.5 rounded-md border border-line bg-surface/95 px-2.5 py-1.5 text-[12px] font-medium shadow-sm backdrop-blur focus-visible:outline-2 focus-visible:outline-brand md:hidden"
         >
           <Layers className="h-3.5 w-3.5 text-brand" /> {s.t("layers")}
         </button>
