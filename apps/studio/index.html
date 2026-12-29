@@ -3,6 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var t = localStorage.getItem("gm.theme");
+        var mode = t === "light" || t === "dark" ? t : "light dark";
+        var m = document.querySelector('meta[name="color-scheme"]');
+        if (m) m.setAttribute("content", mode);
+        var dark = t === "dark" || (t !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+      } catch (e) {}
+    </script>
     <!-- Single-file build inlines JS/CSS; all network access stays on the
          gateway origin. blob: is required by the inlined MapLibre worker.
          See docs/adr/000X-sovereign-map-sources.md. -->

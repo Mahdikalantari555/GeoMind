@@ -1,14 +1,18 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-canvas: #f3f6f4;
   --color-surface: #ffffff;
+  --color-console: #10201d;
   --color-line: #e2e8e5;
+  --color-line-control: #809690;
   --color-ink: #10201d;
   --color-muted: #5b6b67;
   --color-brand: #1e6b62;
   --color-brand-600: #18564f;
+  --color-brand-active: #103833;
   --color-brand-700: #103833;
   --color-brand-50: #e8f2f0;
   --color-brand-100: #d2e6e2;
@@ -23,6 +27,76 @@
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --font-fa: "Vazirmatn", "Inter", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light dark;
+  --scrollbar-thumb: #cfd8d4;
+  --scrollbar-track: transparent;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+:root.dark {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+:root.dark {
+  --color-canvas: #0d1514;
+  --color-surface: #141f1e;
+  --color-console: #09100f;
+  --color-line: #2a3b38;
+  --color-line-control: #587570;
+  --color-ink: #e6efec;
+  --color-muted: #9bb0aa;
+  --color-brand: #1d756b;
+  --color-brand-600: #175e56;
+  --color-brand-active: #114a44;
+  --color-brand-700: #85ded3;
+  --color-brand-50: #163532;
+  --color-brand-100: #1e4742;
+  --color-ok: #6ee0b5;
+  --color-ok-50: #122f26;
+  --color-warn: #f5b858;
+  --color-warn-50: #312410;
+  --color-bad: #f58a82;
+  --color-bad-50: #341918;
+  --color-info: #7ec0f7;
+  --color-info-50: #142738;
+  --scrollbar-thumb: #3c5450;
+  --scrollbar-track: transparent;
+}
+
+/* Fallback when JS has not run and the document follows the system theme. */
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) {
+    --color-canvas: #0d1514;
+    --color-surface: #141f1e;
+    --color-console: #09100f;
+    --color-line: #2a3b38;
+    --color-line-control: #587570;
+    --color-ink: #e6efec;
+    --color-muted: #9bb0aa;
+    --color-brand: #1d756b;
+    --color-brand-600: #175e56;
+    --color-brand-active: #114a44;
+    --color-brand-700: #85ded3;
+    --color-brand-50: #163532;
+    --color-brand-100: #1e4742;
+    --color-ok: #6ee0b5;
+    --color-ok-50: #122f26;
+    --color-warn: #f5b858;
+    --color-warn-50: #312410;
+    --color-bad: #f58a82;
+    --color-bad-50: #341918;
+    --color-info: #7ec0f7;
+    --color-info-50: #142738;
+    --scrollbar-thumb: #3c5450;
+    --scrollbar-track: transparent;
+  }
 }
 
 html,
@@ -54,17 +128,67 @@ body {
   direction: ltr;
 }
 
-.scroll-thin::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
-.scroll-thin::-webkit-scrollbar-thumb {
-  background: #cfd8d4;
-  border-radius: 999px;
+
+@supports not (scrollbar-color: auto) {
+  .scroll-thin {
+    scrollbar-width: auto;
+  }
+  .scroll-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .scroll-thin::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 }
 
 .maplibregl-ctrl-attrib {
   font-size: 10px;
+}
+
+:root.dark .maplibregl-ctrl-group {
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line);
+}
+
+:root.dark .maplibregl-ctrl-group button + button {
+  border-top-color: var(--color-line);
+}
+
+:root.dark .maplibregl-ctrl-group button:hover {
+  background: var(--color-brand-50);
+}
+
+:root.dark .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(0.88);
+}
+
+:root.dark .maplibregl-ctrl-attrib {
+  background: color-mix(in oklab, var(--color-surface) 90%, transparent);
+  color: var(--color-muted);
+}
+
+:root.dark .maplibregl-ctrl-attrib a {
+  color: var(--color-brand-700);
+}
+
+:root.dark .maplibregl-ctrl-attrib-button {
+  background-color: var(--color-surface);
+  filter: invert(0.88);
+}
+
+:root.dark .maplibregl-ctrl-scale {
+  background: color-mix(in oklab, var(--color-surface) 88%, transparent);
+  border-color: var(--color-muted);
+  color: var(--color-ink);
 }
 
 @keyframes pulse-dot {
@@ -87,5 +211,5 @@ body {
 }
 
 input[type="range"] {
-  accent-color: #1e6b62;
+  accent-color: var(--color-brand);
 }

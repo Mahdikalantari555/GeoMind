@@ -184,4 +184,56 @@ describe("StoreProvider Wave B behaviors", () => {
     });
     await waitFor(() => expect(mocks.latestStore?.toasts.some((t) => t.text.startsWith("Layer registered in map tree:"))).toBe(true));
   });
+
+  it("persists theme overrides, tracks system changes, and syncs across tabs", async () => {
+    mocks.getWorkspace.mockResolvedValue({ status: "closed", path: null, name: null, settings: null });
+    const meta = document.createElement("meta");
+    meta.setAttribute("name", "color-scheme");
+    meta.setAttribute("content", "light dark");
+    document.head.appendChild(meta);
+    let systemDark = true;
+    const listeners = new Set<(e: MediaQueryListEvent) => void>();
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation(() => ({
+      get matches() { return systemDark; },
+      addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => listeners.add(cb),
+      removeEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => listeners.delete(cb),
+    })) as unknown as typeof window.matchMedia;
+
+    try {
+      mountStore();
+      await waitFor(() => expect(mocks.latestStore?.theme).toBe("system"));
+      expect(mocks.latestStore?.resolvedTheme).toBe("dark");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+      expect(meta.getAttribute("content")).toBe("light dark");
+
+      act(() => {
+        systemDark = false;
+        listeners.forEach((cb) => cb({ matches: false } as MediaQueryListEvent));
+      });
+      expect(mocks.latestStore?.resolvedTheme).toBe("light");
+      expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+      act(() => mocks.latestStore!.setTheme("dark"));
+      expect(localStorage.getItem("gm.theme")).toBe("dark");
+      expect(meta.getAttribute("content")).toBe("dark");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+      act(() => {
+        localStorage.setItem("gm.theme", "light");
+        window.dispatchEvent(new StorageEvent("storage", { key: "gm.theme", newValue: "light" }));
+      });
+      expect(mocks.latestStore?.theme).toBe("light");
+      expect(meta.getAttribute("content")).toBe("light");
+      expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+      act(() => mocks.latestStore!.setTheme("system"));
+      expect(localStorage.getItem("gm.theme")).toBeNull();
+      expect(meta.getAttribute("content")).toBe("light dark");
+    } finally {
+      window.matchMedia = origMatchMedia;
+      document.documentElement.classList.remove("dark");
+      meta.remove();
+    }
+  });
 });

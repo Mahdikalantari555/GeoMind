@@ -50,6 +50,24 @@ import {
 
 
 export type Basemap = "satellite" | "topo" | "gray";
+export type Theme = "light" | "dark" | "system";
+
+function readStoredTheme(): Theme {
+  try {
+    const raw = localStorage.getItem("gm.theme");
+    return raw === "light" || raw === "dark" ? raw : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function getSystemDark(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+}
 
 interface Toast {
   id: number;
@@ -60,6 +78,9 @@ interface Toast {
 interface Store {
   lang: Lang;
   setLang: (l: Lang) => void;
+  theme: Theme;
+  setTheme: (th: Theme) => void;
+  resolvedTheme: "light" | "dark";
   t: (k: TKey) => string;
   fmt: ReturnType<typeof makeFormatters>;
   dir: "ltr" | "rtl";
@@ -195,6 +216,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try { localStorage.setItem("gm.lang", l); } catch { /* preferences remain in memory */ }
     setLangState(l);
   }, []);
+  const [theme, setThemeState] = useState<Theme>(readStoredTheme);
+  const [systemDark, setSystemDark] = useState<boolean>(getSystemDark);
+  const resolvedTheme: "light" | "dark" = theme === "system" ? (systemDark ? "dark" : "light") : theme;
+  const setTheme = useCallback((next: Theme) => {
+    try {
+      if (next === "system") localStorage.removeItem("gm.theme");
+      else localStorage.setItem("gm.theme", next);
+    } catch { /* preferences remain in memory */ }
+    setThemeState(next);
+  }, []);
   const [view, setView] = useState<View>(currentView);
   const [railOpen, setRailOpen] = useState(() => window.innerWidth >= 768);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -242,6 +273,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
   }, [lang]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute("content", theme === "system" ? "light dark" : theme);
+    document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+  }, [theme, resolvedTheme]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "gm.theme" && e.key !== null) return;
+      setThemeState(readStoredTheme());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   useEffect(() => {
     location.hash = `/${view === "map" ? "" : view}`;
@@ -753,6 +808,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value: Store = {
     lang,
     setLang,
+    theme,
+    setTheme,
+    resolvedTheme,
     t,
     fmt,
     dir: lang === "fa" ? "rtl" : "ltr",

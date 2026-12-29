@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   closeWorkspaceAction: vi.fn(),
   updateSettings: vi.fn(),
   setLang: vi.fn(),
+  setTheme: vi.fn(),
   toast: vi.fn(),
   startJob: vi.fn(),
   store: {} as Record<string, unknown>,
@@ -70,6 +71,9 @@ beforeEach(() => {
   mocks.store = {
     lang: "en",
     setLang: mocks.setLang,
+    theme: "system",
+    setTheme: mocks.setTheme,
+    resolvedTheme: "light",
     t: (k: string) => k,
     fmt: makeFormatters("en"),
     online: true,
@@ -146,5 +150,25 @@ describe("SettingsView overhaul", () => {
     expect(screen.getByText("settingsEnvOverridesHint")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "settingsSaveEnv" }));
     await waitFor(() => expect(mocks.setEnvOverrides).toHaveBeenCalled());
+  });
+
+  it("switches theme between system, light, and dark", () => {
+    render(<SettingsView />);
+    expect(screen.getByRole("button", { name: /themeSystem \(themeCurrentlyLight\)/ }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /themeDark/ }));
+    expect(mocks.setTheme).toHaveBeenCalledWith("dark");
+    fireEvent.click(screen.getByRole("button", { name: /themeLight/ }));
+    expect(mocks.setTheme).toHaveBeenCalledWith("light");
+    fireEvent.click(screen.getByRole("button", { name: /themeSystem/ }));
+    expect(mocks.setTheme).toHaveBeenCalledWith("system");
+  });
+
+  it("omits current system label when an explicit theme override is active", () => {
+    mocks.store.theme = "dark";
+    mocks.store.resolvedTheme = "dark";
+    render(<SettingsView />);
+    const sysBtn = screen.getByRole("button", { name: "themeSystem" });
+    expect(sysBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "themeDark" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

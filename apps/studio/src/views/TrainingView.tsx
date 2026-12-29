@@ -205,7 +205,7 @@ export function TrainingView() {
                       <Mono className={cn("text-[13px] font-medium", "text-ok")}>+{((ts.acc - (s.versions[1]?.valAcc ?? s.versions[0]?.valAcc ?? ts.acc)) * 100).toFixed(1)}%</Mono>
                     </div>
                   </div>
-                  <div className="mt-2 h-10 rounded-md bg-ink p-1.5 font-mono text-[10px] leading-tight text-emerald-300" dir="ltr">
+                  <div className="mt-2 h-10 rounded-md bg-console p-1.5 font-mono text-[10px] leading-tight text-emerald-300" dir="ltr">
                     {ts.running ? `[geolearn] SGDClassifier.partial_fit(batch=${ts.batch}, classes=5) loss=${ts.loss.toFixed(3)}` : `[geolearn] checkpoint saved → ${active?.version}`}
                   </div>
                 </>

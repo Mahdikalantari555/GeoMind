@@ -267,13 +267,13 @@ export function OpsView() {
               </span>
             }
           >
-            <div ref={logRef} className="scroll-thin h-56 overflow-y-auto bg-ink p-3 font-mono text-[11px] leading-relaxed text-emerald-200" dir="ltr">
+            <div ref={logRef} className="scroll-thin h-56 overflow-y-auto bg-console p-3 font-mono text-[11px] leading-relaxed text-emerald-200" dir="ltr">
               {logLines.length === 0 ? (
-                <div className="text-emerald-200/70">{s.t("opsNoLogs")}</div>
+                <div className="text-emerald-200/75">{s.t("opsNoLogs")}</div>
               ) : (
                 logLines.map((l, i) => (
                   <div key={i} className={cn(l.includes("fail") && "text-red-300", l.includes("complete") && "text-emerald-400")}>
-                    <span className="text-emerald-600/80">{String(i + 1).padStart(3, "0")} </span>
+                    <span className="text-emerald-400/75">{String(i + 1).padStart(3, "0")} </span>
                     {l}
                   </div>
                 ))

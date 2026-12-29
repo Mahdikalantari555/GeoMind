@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Cpu, Download, FolderOpen, Languages, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Cpu, Download, FolderOpen, Languages, Monitor, Moon, RefreshCw, Save, Server, ShieldCheck, SlidersHorizontal, Sun } from "lucide-react";
 import { ProviderPicker } from "@/components/ProviderPicker";
 import { useStore } from "@/lib/store";
 import {
@@ -492,9 +492,36 @@ export function SettingsView() {
           </div>
         </Card>
 
-        {/* Appearance (no dark mode) */}
+        {/* Appearance */}
         <Card title={<span className="flex items-center gap-2"><Languages className="h-3.5 w-3.5" /> {s.t("settingsAppearance")}</span>}>
           <div className="space-y-3 p-3">
+            <Field as="group" label={s.t("theme")}>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant={s.theme === "system" ? "primary" : "secondary"}
+                  aria-pressed={s.theme === "system"}
+                  onClick={() => s.setTheme("system")}
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                  {s.t("themeSystem")}
+                  {s.theme === "system" && ` (${s.t(s.resolvedTheme === "dark" ? "themeCurrentlyDark" : "themeCurrentlyLight")})`}
+                </Button>
+                <Button
+                  variant={s.theme === "light" ? "primary" : "secondary"}
+                  aria-pressed={s.theme === "light"}
+                  onClick={() => s.setTheme("light")}
+                >
+                  <Sun className="h-3.5 w-3.5" /> {s.t("themeLight")}
+                </Button>
+                <Button
+                  variant={s.theme === "dark" ? "primary" : "secondary"}
+                  aria-pressed={s.theme === "dark"}
+                  onClick={() => s.setTheme("dark")}
+                >
+                  <Moon className="h-3.5 w-3.5" /> {s.t("themeDark")}
+                </Button>
+              </div>
+            </Field>
             <Field as="group" label={s.t("language")}>
               <div className="flex gap-2">
                 <Button variant={s.lang === "en" ? "primary" : "secondary"} onClick={() => s.setLang("en")}>English (LTR)</Button>

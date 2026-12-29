@@ -77,8 +77,8 @@ export function Modal({
 
   const overlay =
     placement === "top"
-      ? "fixed inset-0 z-50 flex items-start justify-center bg-ink/30 p-4 pt-24 backdrop-blur-[1px]"
-      : "fixed inset-0 z-50 grid place-items-center bg-black/50 p-4";
+      ? "fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-4 pt-24 backdrop-blur-[1px] dark:bg-black/65"
+      : "fixed inset-0 z-50 grid place-items-center bg-black/50 p-4 dark:bg-black/70";
 
   return (
     <div

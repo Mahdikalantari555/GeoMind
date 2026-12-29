@@ -13,7 +13,7 @@ export function Button({
       className={cn(
         "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-brand",
         size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3 text-[13px]",
-        variant === "primary" && "bg-brand text-white hover:bg-brand-600 active:bg-brand-700",
+        variant === "primary" && "bg-brand text-white hover:bg-brand-600 active:bg-brand-active",
         variant === "secondary" && "border border-line bg-surface text-ink hover:bg-canvas",
         variant === "ghost" && "text-muted hover:bg-canvas hover:text-ink",
         variant === "danger" && "border border-bad/30 bg-bad-50 text-bad hover:bg-bad/10",
@@ -48,7 +48,7 @@ export function Badge({ children, tone = "neutral", className }: { children: Rea
         tone === "warn" && "bg-warn-50 text-warn",
         tone === "bad" && "bg-bad-50 text-bad",
         tone === "info" && "bg-info-50 text-info",
-        tone === "brand" && "bg-brand-50 text-brand-600",
+        tone === "brand" && "bg-brand-50 text-brand-700",
         className,
       )}
     >
@@ -113,7 +113,7 @@ export function Field({
   return <label className="block">{inner}</label>;
 }
 
-export const inputCls = "h-8 w-full rounded-md border border-line bg-surface px-2.5 text-[13px] text-ink outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/25";
+export const inputCls = "h-8 w-full rounded-md border border-line-control bg-surface px-2.5 text-[13px] text-ink outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/25";
 
 export function Mono({ children, className }: { children: ReactNode; className?: string }) {
   return <bdi className={cn("font-mono text-[11.5px] tabular-nums", className)} dir="ltr">{children}</bdi>;
@@ -141,7 +141,7 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
       onClick={() => onChange(!checked)}
       className="flex items-center gap-2 rounded-md text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
     >
-      <span className={cn("relative inline-block h-4.5 w-8 shrink-0 rounded-full transition-colors", checked ? "bg-brand" : "bg-line")}>
+      <span className={cn("relative inline-block h-4.5 w-8 shrink-0 rounded-full transition-colors", checked ? "bg-brand" : "bg-line-control")}>
         <span className={cn("absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-[inset-inline-start]", checked ? "start-4" : "start-0.5")} />
       </span>
       {label}

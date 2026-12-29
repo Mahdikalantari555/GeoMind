@@ -130,7 +130,7 @@ export function FirstRunDialog() {
               {suggestions.length === 0 && <div className="text-[11px] text-muted">{s.t("wsNoSuggestions")}</div>}
             </>
           )}
-          {error && <div className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11.5px] text-red-700" role="alert">{error}</div>}
+          {error && <div className="rounded-md border border-bad/30 bg-bad-50 px-2.5 py-1.5 text-[11.5px] text-bad" role="alert">{error}</div>}
           <Button variant="primary" className="w-full" disabled={busy || (tab === "create" ? !name.trim() : !openPath.trim())} onClick={() => void submit()}>
             {busy ? "…" : s.t(tab === "create" ? "createWs" : "openWs")}
           </Button>

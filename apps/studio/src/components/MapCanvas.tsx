@@ -125,7 +125,12 @@ function roiFeature(r: ROI, active: boolean): Feature<Polygon> {
   return { type: "Feature", properties: { id: r.id, name: r.name, active }, geometry: { type: "Polygon", coordinates: [r.coords] } };
 }
 
-function buildStyle(b: Basemap): StyleSpecification {
+function basemapBgColor(b: Basemap, dark: boolean): string {
+  if (b === "satellite") return dark ? "#0f1816" : "#1b2a26";
+  return dark ? "#182422" : "#e9ece9";
+}
+
+function buildStyle(b: Basemap, dark: boolean): StyleSpecification {
   // No third-party request is required to render the map: offline/demo mode
   // uses a blank tile while the background layer still provides context.
   const offline = isDemo() || !isGatewayUp();
@@ -135,7 +140,7 @@ function buildStyle(b: Basemap): StyleSpecification {
     ...(offline ? {} : { glyphs: mapGlyphsUrl() }),
     sources: { base: { type: "raster", tiles, tileSize: 256, attribution: BASEMAPS[b].attribution, maxzoom: BASEMAPS[b].maxzoom } },
     layers: [
-      { id: "bg", type: "background", paint: { "background-color": b === "satellite" ? "#1b2a26" : "#e9ece9" } },
+      { id: "bg", type: "background", paint: { "background-color": basemapBgColor(b, dark) } },
       { id: "base", type: "raster", source: "base", paint: { "raster-saturation": b === "gray" ? -1 : 0 } },
     ],
   };
@@ -166,7 +171,7 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
   useEffect(() => {
     if (!el.current) return;
     ensureWorkerUrl();
-    const map = new maplibregl.Map({ container: el.current, style: buildStyle("satellite"), center: KARKHEH_CENTER, zoom: 9.6, attributionControl: { compact: true } });
+    const map = new maplibregl.Map({ container: el.current, style: buildStyle("satellite", s.resolvedTheme === "dark"), center: KARKHEH_CENTER, zoom: 9.6, attributionControl: { compact: true } });
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
     mapRef.current = map;
@@ -232,8 +237,14 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
     styleKey.current = key;
     styleLoadedRef.current = false;
     setTileErr(false);
-    map.setStyle(buildStyle(s.basemap), { diff: false });
+    map.setStyle(buildStyle(s.basemap, s.resolvedTheme === "dark"), { diff: false });
   }, [s.basemap, retry, s.online]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getLayer("bg")) return;
+    map.setPaintProperty("bg", "background-color", basemapBgColor(s.basemap, s.resolvedTheme === "dark"));
+  }, [s.basemap, s.resolvedTheme, ready]);
 
   // Per-layer tile failures: mark the affected raster layer so its row in the
   // layer tree offers a retry, instead of failing silently.
@@ -380,8 +391,8 @@ export function MapCanvas({ frozen=false, drawMode, draft, setDraft, onFinish, o
     <div className="map-ltr relative h-full w-full" dir="ltr">
       <div ref={el} className="h-full w-full" />
       {tileErr && (
-        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 rounded-md bg-ink/80 px-3 py-1.5 text-[11px] text-white">
-          {s.t("basemapUnavailable")} <button className="underline" onClick={() => setRetry(n => n + 1)}>{s.t("retryBasemap")}</button>
+        <div className="absolute bottom-8 start-1/2 -translate-x-1/2 rounded-md bg-console/90 px-3 py-1.5 text-[11px] text-white">
+          {s.t("basemapUnavailable")} <button className="underline focus-visible:outline-2 focus-visible:outline-brand" onClick={() => setRetry(n => n + 1)}>{s.t("retryBasemap")}</button>
         </div>
       )}
     </div>
