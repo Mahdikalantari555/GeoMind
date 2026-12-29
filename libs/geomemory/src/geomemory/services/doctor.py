@@ -22,7 +22,7 @@ OPTIONAL_DEPS: list[tuple[str, str, str]] = [
     ("shapely", "shapely", "geometry operations"),
     ("geopandas", "geopandas", "vector data reading"),
     ("PIL", "Pillow", "image previews/thumbnails"),
-    ("fitz", "PyMuPDF", "PDF parsing (fallback)"),
+    ("pymupdf", "PyMuPDF", "PDF parsing (fallback)"),
     ("opendataloader_pdf", "opendataloader-pdf", "high-quality PDF parsing (optional)"),
     ("docx", "python-docx", "DOCX parsing"),
     ("streamlit", "streamlit", "reference dashboard"),

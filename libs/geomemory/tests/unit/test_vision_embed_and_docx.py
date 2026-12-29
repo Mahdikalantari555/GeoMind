@@ -183,15 +183,15 @@ def test_pdf_loader() -> None:
     page1.get_text.return_value = "Page 1 content"
     mock_doc.__iter__.return_value = [page1]
 
-    # Success with fitz
-    with patch("fitz.open", return_value=mock_doc):
+    # Success with pymupdf
+    with patch("pymupdf.open", return_value=mock_doc):
         parsed = list(loader.load(SourceRef(content_bytes=b"%PDF-fake")))
         assert len(parsed) == 1
         assert "Page 1 content" in parsed[0].text
         assert parsed[0].metadata["page_count"] == 1
 
-    # Exception during fitz.open -> fallback
-    with patch("fitz.open", side_effect=RuntimeError("Corrupt PDF")):
+    # Exception during pymupdf.open -> fallback
+    with patch("pymupdf.open", side_effect=RuntimeError("Corrupt PDF")):
         fallback = list(loader.load(SourceRef(content_bytes=b"corrupt text")))
         assert len(fallback) == 1
         assert fallback[0].metadata["fallback"] is True

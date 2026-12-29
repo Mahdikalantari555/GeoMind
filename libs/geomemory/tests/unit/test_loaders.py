@@ -103,9 +103,9 @@ class TestPdfLoader:
         p = tmp_path / "corrupt.pdf"
         p.write_bytes(b"not a valid pdf header")
 
-        mock_fitz = MagicMock()
-        mock_fitz.open.side_effect = Exception("FileDataError: cannot open broken stream")
-        with patch.dict("sys.modules", {"fitz": mock_fitz}):
+        mock_pymupdf = MagicMock()
+        mock_pymupdf.open.side_effect = Exception("FileDataError: cannot open broken stream")
+        with patch.dict("sys.modules", {"pymupdf": mock_pymupdf}):
             objs = list(PdfLoader().load(SourceRef(path=str(p))))
             assert len(objs) == 1
             assert objs[0].metadata.get("fallback") is True
@@ -126,10 +126,10 @@ class TestPdfLoader:
         mock_doc.__iter__.return_value = [mock_page1, mock_page2]
         mock_doc.__len__.return_value = 2
 
-        mock_fitz = MagicMock()
-        mock_fitz.open.return_value = mock_doc
+        mock_pymupdf = MagicMock()
+        mock_pymupdf.open.return_value = mock_doc
 
-        with patch.dict("sys.modules", {"fitz": mock_fitz}):
+        with patch.dict("sys.modules", {"pymupdf": mock_pymupdf}):
             objs = list(PdfLoader().load(SourceRef(path=str(p))))
             assert len(objs) == 1
             assert objs[0].metadata["page_count"] == 2

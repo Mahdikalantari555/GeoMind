@@ -12,7 +12,7 @@ from geomemory.ingest.loaders.base import source_bytes
 class PdfLoader:
     """Load PDF documents with per-page text extraction.
 
-    Uses pymupdf (``fitz``) when available; falls back to raw text if the
+    Uses ``pymupdf`` when available; falls back to raw text if the
     optional dependency is missing (degenerate but non-crashing).
     """
 
@@ -22,13 +22,13 @@ class PdfLoader:
     def load(self, source: SourceRef) -> Iterable[ParsedObject]:
         raw = source_bytes(source)
         try:
-            import fitz  # pymupdf
+            import pymupdf
         except ImportError:
             yield self._fallback(source, raw)
             return
 
         try:
-            doc = fitz.open(stream=raw, filetype="pdf")
+            doc = pymupdf.open(stream=raw, filetype="pdf")
         except Exception as exc:
             # pymupdf is installed but the stream is not a readable PDF
             # (e.g. FileDataError). Degrade to the raw-text fallback.

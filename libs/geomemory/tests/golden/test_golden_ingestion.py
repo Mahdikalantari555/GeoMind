@@ -52,7 +52,7 @@ class TestGoldenTextFixtures:
 
 def _has_pymupdf() -> bool:
     try:
-        import fitz  # noqa: F401
+        import pymupdf  # noqa: F401
         return True
     except ImportError:
         return False
