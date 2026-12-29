@@ -36,8 +36,8 @@ beforeEach(() => {
   mocks.listUploadCollections.mockResolvedValue([{ id: "col-1", name: "Reports", archived: false }]);
   mocks.createCollection.mockResolvedValue({ id: "col-2", name: "FieldNotes", archived: false });
   mocks.archiveCollection.mockResolvedValue({ archived: true, id: "col-1" });
-  mocks.buildIndex.mockResolvedValue({ status: "built", space_id: "text.onnx.v1" });
-  mocks.rebuildIndex.mockResolvedValue({ status: "rebuilt", space_id: "text.onnx.v1" });
+  mocks.buildIndex.mockResolvedValue({ job_id: "idx-job-1", status: "pending", space_id: "text.onnx.v1" });
+  mocks.rebuildIndex.mockResolvedValue({ job_id: "idx-job-2", status: "pending", space_id: "text.onnx.v1" });
   mocks.refreshLive.mockResolvedValue(undefined);
   mocks.store = {
     online: true,
@@ -83,13 +83,22 @@ describe("ResourcesView collections and index actions", () => {
     await waitFor(() => expect(mocks.archiveCollection).toHaveBeenCalledWith("col-1"));
   });
 
-  it("handles 200 build and rebuild index responses", async () => {
+  it("queues 202 build and rebuild index jobs via startJob", async () => {
     render(<ResourcesView />);
     fireEvent.click(screen.getByRole("button", { name: "buildIndex" }));
     await waitFor(() => expect(mocks.buildIndex).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByText(/indexBuilt/)).toBeTruthy());
+    await waitFor(() => expect(mocks.startJob).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "idx-job-1", kind: "ingest", title: "buildIndex" }),
+      expect.objectContaining({ onDone: expect.any(Function) }),
+    ));
+    expect(screen.getByText("idx-job-1")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "rebuildIndex" }));
     await waitFor(() => expect(mocks.rebuildIndex).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.startJob).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "idx-job-2", kind: "ingest", title: "rebuildIndex" }),
+      expect.objectContaining({ onDone: expect.any(Function) }),
+    ));
+    expect(screen.getByText("idx-job-2")).toBeTruthy();
   });
 });

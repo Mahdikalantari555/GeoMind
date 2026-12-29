@@ -751,14 +751,20 @@ export async function archiveCollection(collectionId: string): Promise<{ archive
   return del<{ archived: boolean; id: string }>(`/collections/${encodeURIComponent(collectionId)}`);
 }
 
-export async function buildIndex(spaceId?: string): Promise<{ status: string; space_id: string }> {
-  const qs = spaceId ? `?space_id=${encodeURIComponent(spaceId)}` : "";
-  return post<{ status: string; space_id: string }>(`/index/build${qs}`, {});
+export interface IndexJobResponse {
+  job_id: string;
+  status: string;
+  space_id: string;
 }
 
-export async function rebuildIndex(spaceId?: string): Promise<{ status: string; space_id: string }> {
+export async function buildIndex(spaceId?: string): Promise<IndexJobResponse> {
   const qs = spaceId ? `?space_id=${encodeURIComponent(spaceId)}` : "";
-  return post<{ status: string; space_id: string }>(`/index/rebuild${qs}`, {});
+  return post<IndexJobResponse>(`/index/build${qs}`, {});
+}
+
+export async function rebuildIndex(spaceId?: string): Promise<IndexJobResponse> {
+  const qs = spaceId ? `?space_id=${encodeURIComponent(spaceId)}` : "";
+  return post<IndexJobResponse>(`/index/rebuild${qs}`, {});
 }
 
 export type DownloadModelResult =
