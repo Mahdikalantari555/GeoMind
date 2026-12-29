@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,10 @@ def test_agent_tool_runs_on_workspace(gateway: TestClient) -> None:
     tif_path = agent_ws / "canopy.tif"
     create_synthetic_raster(tif_path, bounds=(48.19, 30.95, 48.28, 31.05), bands=4)
 
-    sample_path = Path("sample/sample.geojson").resolve()
-    assert sample_path.exists()
+    sample_src = Path(__file__).resolve().parents[2] / "sample" / "sample.geojson"
+    assert sample_src.exists()
+    sample_path = agent_ws / "sample.geojson"
+    shutil.copy2(sample_src, sample_path)
 
     # 3. Call POST /api/v1/agent/run with geo_zonal_stats
     run_resp = gateway.post(

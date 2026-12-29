@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import rasterio
@@ -38,9 +39,11 @@ def test_agent_geo_zonal_stats_on_synthetic_raster(gateway: TestClient, tmp_path
     tif_path = agent_ws / "sentinel_synthetic.tif"
     create_synthetic_raster(tif_path, bounds=(48.19, 30.95, 48.28, 31.05), bands=4)
 
-    # AOI from sample/sample.geojson
-    sample_path = Path("sample/sample.geojson").resolve()
-    assert sample_path.exists()
+    # Copy AOI from sample/sample.geojson into the agent workspace
+    sample_src = Path(__file__).resolve().parents[2] / "sample" / "sample.geojson"
+    assert sample_src.exists()
+    sample_path = agent_ws / "sample.geojson"
+    shutil.copy2(sample_src, sample_path)
     fc = json.loads(sample_path.read_text(encoding="utf-8"))
     aoi_coords = fc["features"][0]["geometry"]["coordinates"][0]
     aoi_lons = [c[0] for c in aoi_coords]
