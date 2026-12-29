@@ -71,8 +71,8 @@
       lance backend, olmoearth multichannel) — environment-specific.
 - [ ] data_engine: `test_init_custom` asserts `/tmp/cache` literal —
       Windows path (pre-existing).
-- [ ] geomemory mypy --strict: ~46 pre-existing errors in untouched files
-      (CI currently gates on changed-files only) — worth a cleanup change.
+- [x] geomemory mypy --strict: resolved across `src/` (`ee94c5d`) and
+      dropped from mypy baseline (`403b57e`).
 - [x] `qa-manual.html` removed from root (legacy GeoFoundation QA manual;
       superseded by `docs/qa/` per-pass reports + `scripts/qa/`; recoverable
       from git history).
@@ -91,45 +91,53 @@
 > Single-user alpha hardening (`bun`, `apps/studio` UX/Settings/RTL/a11y,
 > `MapCanvas` ROI fix, slim non-root Docker/Podman images, `gis_tools`
 > `_resolve()`/`nodata_share` fixes, and live `E2E-REAL-BACKEND` verification)
-> landed in `bded3ec..f598a0d`. Items below are deferred follow-ups.
+> landed in `bded3ec..f598a0d`. Wave 1 (`8c7d74b..f7041ad`, 17 commits ahead of
+> `origin/main` `1209979`) landed the checked-off items below; Wave 2 and
+> deferred items remain unchecked until verified.
 
 ### Security & physics (remaining Wave 1 P0/P1 findings)
 
 - [ ] **`RS-02/03/05` (`libs/data_engine`)** — METRIC calibration, LST,
       Monin-Obukhov stability, and NoData scaling fixes.
-- [ ] **`ML-01` (`libs/geolearn`)** — remove `pickle` model persistence and
-      replace with safe serialization.
-- [ ] **`AGT-01` (`libs/geoagent`)** — OS-level isolation / fail-closed
-      `cli_runner` for generated code execution.
+- [x] **`ML-01` (`libs/geolearn`)** — remove `pickle` model persistence and
+      replace with safe JSON/NPY serialization (`8c7d74b`).
+- [x] **`AGT-01` (`libs/geoagent`)** — fail closed in `cli_runner` without OS
+      isolation (`6534026`) and reject absolute `artifacts_glob` (`e9bf79f`).
 - [ ] **`UI-02` (`apps/studio`)** — Bearer-token auth UI for remote/LAN
       deployments using `fetch()`+`ReadableStream` SSE (no query-string tokens)
       and MapLibre `transformRequest`.
-- [ ] **`UI-05` (`apps/studio`)** — single SSE multiplexer for gateway event
-      streams.
+- [x] **`UI-05` (`apps/studio`)** — single SSE multiplexer for gateway event
+      streams (`b30e7ff`).
 
 ### Performance & technical debt
 
-- [ ] **Lift `scikit-learn<1.10` cap (`libs/geolearn`)** — migrate off
-      `PassiveAggressiveClassifier` (removed in `scikit-learn 1.10.0`), then
-      remove the cap in `libs/geolearn/pyproject.toml` (`57341d2`) and the
-      duplicate pin in `server/Dockerfile`.
-- [ ] **Windowed single-pass `geo_zonal_stats` (`libs/geoagent`)** — replace
+- [x] **Lift `scikit-learn<1.10` cap (`libs/geolearn`)** — migrated off
+      `PassiveAggressiveClassifier` to `SGDClassifier(pa1)` and lifted the cap
+      in `libs/geolearn/pyproject.toml` (`d53231b`); dropped duplicate pin in
+      `server/Dockerfile` (`648e072`).
+- [x] **Windowed single-pass `geo_zonal_stats` (`libs/geoagent`)** — replaced
       the per-polygon mask loop in `gis_tools.py` with windowed
-      `rasterio.features.rasterize` + NumPy (~2.9–3.0× speedup, zero new deps;
-      pad window bounds with `floor`/`ceil`, not `round_offsets()`).
-- [ ] **Async `/index/build` & `/rebuild` (`server/`)** — convert inline
-      `build_index`/`rebuild_index` into `202 {job_id}` background jobs
-      (HF downloads already run outside `write_lock`, `216186c`).
+      `rasterio.features.rasterize` + NumPy (`a3e049e`).
+- [x] **Async `/index/build` & `/rebuild` (`server/`, `apps/studio`)** —
+      converted inline `build_index`/`rebuild_index` into `202 {job_id}`
+      background jobs (`d74d0a9`) and matched Studio return types (`f7041ad`).
 - [ ] **Live asset deletion in `ResourcesView.tsx`** — wire delete action for
       live gateway assets once supported (currently gated on `!a.live`).
-- [ ] **`libs/geodomain/pyproject.toml`** — add explicit
-      `[tool.setuptools.packages.find] where = ["src"]` to match the other 5
-      libs (auto-discovery works today).
-- [ ] **Typing & test baselines** — clean up 51 pre-existing `server mypy
-      --strict src/` errors, `libs/geomemory/tests/unit/test_lance_backend.py`
-      (`:110`), `fitz` deprecation warning (`use pymupdf`), and install
-      `rio-tiler` + `sqlite-vec` in the local `geo` micromamba env (both are
-      already included in `geomind-gateway:slim`).
+- [x] **`libs/geodomain/pyproject.toml`** — declared explicit `src` package
+      discovery for non-editable wheels (`3a38d2d`).
+- [ ] **Typing & test baselines** — with `MYPYPATH` run from `server/`, only 2
+      `rio_tiler` missing-import errors at `src/geofront_api/routers/data.py:370-371`
+      remain (down from the earlier unconfigured 51-error report).
+      `test_lance_backend.py` real-table test gated on optional `pylancedb`
+      (`72afa3c`), `fitz` imports migrated to `pymupdf` (`9e55c99`), and
+      `geomemory` `mypy --strict` resolved (`ee94c5d`, `403b57e`). Remaining:
+      install `rio-tiler` + `sqlite-vec` in the local `geo` micromamba env
+      (both are already included in `geomind-gateway:slim`).
+- [ ] **`tests/integration` fixture containment** — 2 pre-existing failures
+      (`test_agent_tool_runs_on_workspace`,
+      `test_agent_geo_zonal_stats_on_synthetic_raster`) pass external
+      `sample/sample.geojson` outside `agent_ws`, which `_resolve()` correctly
+      rejects (Wave 2 fixture fix pending verification).
 - [ ] **Capillary re-evaluation (currently NO-GO)** — revisit
       `/home/mahdi/Dev/blood/Projects/capillary` only after upstream adds fast
       windowed GeoTIFF decoding (current `geotiff.read_band` is 8–10× slower
@@ -141,9 +149,10 @@
 
 ### Product UX & packaging follow-ups
 
-- [ ] **Dark mode in `apps/studio`** — semantic `.dark` palette
-      (`@custom-variant dark`), toggle in `SettingsView`, plus EN/FA/mobile
-      visual QA pass (deferred per Decision 3B).
+- [x] **Dark mode in `apps/studio`** — semantic `.dark` palette
+      (`@custom-variant dark`) and toggle in `SettingsView` (`fe9e264`), plus
+      dark MapLibre attribution button and mobile layers offset polish
+      (`1b0558a`).
 - [ ] **Lite chat-first route (`apps/studio`)** — implement per ADR 0005
       (`consolidate-geomind-products` Phase P5).
 - [ ] **Optional `full` Docker target (`server/Dockerfile`)** — add
@@ -151,6 +160,6 @@
       `data_engine[sar]`/GDAL if full RS/vision/PDF workflows are needed in
       containers; also explore trimming `slim` (`1.06 GB`, `931 MB` Python
       wheels).
-- [ ] **Studio micro-polish** — shorten placeholder truncation inside
-      `FirstRunDialog` `max-w-md` input and tighten BiDi order on mixed
-      English/Persian suggestion pills in `AgentRail`.
+- [x] **Studio micro-polish** — shortened placeholder truncation inside
+      `FirstRunDialog` `max-w-md` input and tightened BiDi order on mixed
+      English/Persian suggestion pills in `AgentRail` (`77aa5c4`).
