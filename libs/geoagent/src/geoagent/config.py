@@ -44,6 +44,13 @@ class CliToolConfig(BaseModel):
     # subprocess is started (S-020).
     path_params: list[str] = Field(default_factory=list)
     output_params: list[str] = Field(default_factory=list)
+    # AGT-01: cli_runner has no OS-level isolation backend, so execution fails
+    # closed unless an operator explicitly opts in for a trusted CLI tool.
+    # Never enable this for untrusted or LLM-generated code.
+    allow_unsandboxed: bool = False
+    # Explicit env var names forwarded from the host process when execution is
+    # allowed. Empty by default so API keys and tokens are not inherited.
+    env_allowlist: list[str] = Field(default_factory=list)
 
 
 class AgentSettings(BaseModel):

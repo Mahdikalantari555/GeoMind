@@ -71,11 +71,28 @@ def load_plugin_module(path: Path) -> ModuleType | None:
         return None
 
 
+def _load_plugin_bytes(path: Path, data: bytes) -> ModuleType | None:
+    try:
+        mod_name = f"geoagent_plugin_{path.stem}"
+        module = ModuleType(mod_name)
+        module.__file__ = str(path)
+        code = compile(data, str(path), "exec")
+        sys.modules[mod_name] = module
+        exec(code, module.__dict__)
+        return module
+    except Exception:  # noqa: BLE001 - plugin isolation
+        return None
+
+
 def _workspace_plugins(
     workspace_dir: Path, plugin_hashes: dict[str, str] | None = None
 ) -> list[tuple[str, ModuleType]]:
+    ws_root = workspace_dir.resolve()
     directory = (workspace_dir / "plugins").resolve()
     out: list[tuple[str, ModuleType]] = []
+    if not directory.is_relative_to(ws_root):
+        log.warning("skipping workspace plugins dir: escapes workspace root")
+        return out
     if not directory.is_dir():
         return out
     hashes = plugin_hashes or {}
@@ -96,7 +113,8 @@ def _workspace_plugins(
         if hashlib.sha256(data).hexdigest().lower() != expected.lower():
             log.warning("skipping workspace plugin %s: sha256 mismatch", path.name)
             continue
-        module = load_plugin_module(resolved)
+        # Execute the exact bytes verified above to prevent hash-check/load TOCTOU.
+        module = _load_plugin_bytes(resolved, data)
         if module is not None:
             out.append((path.stem, module))
     return out

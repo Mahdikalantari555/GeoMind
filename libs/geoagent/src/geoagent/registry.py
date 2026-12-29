@@ -262,6 +262,8 @@ def _check_sandbox(path_keys: list[str], args: dict[str, Any], roots: list[Path]
         for raw in items:
             if not isinstance(raw, str) or not raw:
                 continue
+            if "\x00" in raw:
+                return f"path '{raw}' is invalid (NUL byte)"
             if raw.startswith("~"):
                 return f"path '{raw}' is outside sandbox roots (home expansion is not allowed)"
             # Glob patterns are checked on their static prefix: `../../**/*.tif`
@@ -273,7 +275,7 @@ def _check_sandbox(path_keys: list[str], args: dict[str, Any], roots: list[Path]
             p = Path(raw)
             try:
                 resolved = (p if p.is_absolute() else workspace / p).resolve()
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError, ValueError):
                 return f"path '{raw}' cannot be resolved"
             if not any(resolved.is_relative_to(root) for root in resolved_roots):
                 return (

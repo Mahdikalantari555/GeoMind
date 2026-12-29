@@ -32,6 +32,7 @@ def test_success_with_json_parse_and_artifacts(tmp_path):
         params={"start_date": {"type": "string"}, "bbox": {"type": "string"}},
         argv=[sys.executable, "-c", script, "--start", "{start_date}", "--bbox", "{bbox}"],
         outputs=CliToolOutputSettings(artifacts_glob="runs/**/*.json", parse="json"),
+        allow_unsandboxed=True,
     )
     ctx, reg, _ws = build(tmp_path, "run_stress_analysis", cfg)
     res = reg.call("run_stress_analysis", {"start_date": "2025-07-01", "bbox": "48.2,31.0,48.9,31.6"}, ctx)
@@ -47,7 +48,12 @@ def test_success_with_json_parse_and_artifacts(tmp_path):
 
 def test_nonzero_exit_is_failed_with_stderr_tail(tmp_path):
     script = "import sys; print('boom-detail', file=sys.stderr); sys.exit(3)"
-    cfg = CliToolConfig(description="failing lib", params={}, argv=[sys.executable, "-c", script])
+    cfg = CliToolConfig(
+        description="failing lib",
+        params={},
+        argv=[sys.executable, "-c", script],
+        allow_unsandboxed=True,
+    )
     ctx, reg, _ws = build(tmp_path, "fail_tool", cfg)
     res = reg.call("fail_tool", {}, ctx)
     assert res.status == "failed"
@@ -57,7 +63,12 @@ def test_nonzero_exit_is_failed_with_stderr_tail(tmp_path):
 
 def test_dry_run_executes_nothing(tmp_path):
     script = "import pathlib; pathlib.Path('RAN').write_text('x')"
-    cfg = CliToolConfig(description="marker lib", params={}, argv=[sys.executable, "-c", script])
+    cfg = CliToolConfig(
+        description="marker lib",
+        params={},
+        argv=[sys.executable, "-c", script],
+        allow_unsandboxed=True,
+    )
     ctx, reg, ws = build(tmp_path, "marker_tool", cfg)
     res = reg.call("marker_tool", {"dry_run": True}, ctx)
     assert res.status == "ok"
@@ -70,8 +81,12 @@ def test_dry_run_executes_nothing(tmp_path):
 
 def test_shell_metacharacters_stay_literal(tmp_path):
     script = "import sys; open('seen.txt','w').write(sys.argv[1])"
-    cfg = CliToolConfig(description="echo lib", params={"v": {"type": "string"}},
-                        argv=[sys.executable, "-c", script, "{v}"])
+    cfg = CliToolConfig(
+        description="echo lib",
+        params={"v": {"type": "string"}},
+        argv=[sys.executable, "-c", script, "{v}"],
+        allow_unsandboxed=True,
+    )
     ctx, reg, ws = build(tmp_path, "echo_tool", cfg)
     evil = "a; rm -rf / && cat /etc/passwd"
     res = reg.call("echo_tool", {"v": evil}, ctx)
@@ -109,6 +124,8 @@ cli_tools:
     settings.workspace.mkdir(parents=True, exist_ok=True)
     assert "run_stress_analysis" in settings.cli_tools
     assert settings.cli_tools["run_stress_analysis"].argv[1] == "-m"
+    assert settings.cli_tools["run_stress_analysis"].allow_unsandboxed is False
+    assert settings.cli_tools["run_stress_analysis"].env_allowlist == []
 
     registry = Registry()
     cli_runner.register_from_config(registry, settings)
