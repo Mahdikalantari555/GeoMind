@@ -28,6 +28,7 @@ vi.mock("@/lib/api", () => ({
     href ? `/api/v1/data/scenes/${id}/preview?url=${encodeURIComponent(href)}` : undefined,
   isDemo: () => false,
   isGatewayUp: () => true,
+  fetchWorkspaceSuggestions: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("@/lib/store", () => ({
@@ -35,8 +36,10 @@ vi.mock("@/lib/store", () => ({
 }));
 
 import { ProviderPicker } from "@/components/ProviderPicker";
+import { FirstRunDialog } from "@/components/FirstRunDialog";
 import { Modal } from "@/components/Modal";
 import { ScenePreview } from "@/views/AcquireView";
+import { dict } from "@/lib/i18n";
 
 function setStore(overrides: Record<string, unknown> = {}) {
   Object.assign(mocks.store, {
@@ -195,5 +198,31 @@ describe("Modal accessibility (CORRECT-09)", () => {
     unmount();
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+});
+
+describe("FirstRunDialog placeholders and direction", () => {
+  it("keeps EN/FA path placeholders concise enough for max-w-md inputs and mirrors empty direction", () => {
+    expect(dict.en.wsPathHint.length).toBeLessThanOrEqual(35);
+    expect(dict.en.wsOpenHint.length).toBeLessThanOrEqual(30);
+    expect(dict.fa.wsPathHint.length).toBeLessThanOrEqual(35);
+    expect(dict.fa.wsOpenHint.length).toBeLessThanOrEqual(30);
+
+    setStore({
+      lang: "fa",
+      dir: "rtl",
+      wizardOpen: true,
+      workspaceStatus: "closed",
+      setWizardOpen: vi.fn(),
+      createWorkspaceAction: vi.fn(),
+      openWorkspaceAction: vi.fn(),
+      closeWorkspaceAction: vi.fn(),
+      t: (k: keyof typeof dict.fa) => dict.fa[k],
+    });
+    render(<FirstRunDialog />);
+    const parentInput = screen.getByPlaceholderText(dict.fa.wsPathHint) as HTMLInputElement;
+    expect(parentInput.getAttribute("dir")).toBe("rtl");
+    fireEvent.change(parentInput, { target: { value: "/data/ws" } });
+    expect(parentInput.getAttribute("dir")).toBe("ltr");
   });
 });

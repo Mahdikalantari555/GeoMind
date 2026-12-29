@@ -16,6 +16,12 @@ import { Badge, Mono } from "./ui";
 import { cn } from "@/utils/cn";
 import { ProvenanceDrawer, renderWithChips } from "@/views/KnowledgeView";
 
+function renderBidiPill(text: string) {
+  return text.split(/([A-Za-z][A-Za-z0-9._-]*)/g).map((part, i) =>
+    i % 2 === 1 ? <bdi key={i} dir="ltr">{part}</bdi> : part,
+  );
+}
+
 export function AgentRail() {
   const s = useStore();
   const [busy, setBusy] = useState(false);
@@ -261,8 +267,8 @@ export function AgentRail() {
               {s.t("tagline")}
               <div className="mt-2 flex flex-wrap justify-center gap-1">
                 {([s.t("suggestEt"), s.t("suggestRoi"), s.t("suggestTrain")] as const).map((x) => (
-                  <button key={x} disabled={!s.online} onClick={() => send(x)} className="rounded-full border border-line px-2 py-0.5 text-[11px] hover:border-brand hover:text-brand-700 disabled:opacity-40">
-                    {x}
+                  <button key={x} dir={s.dir} disabled={!s.online} onClick={() => send(x)} className="rounded-full border border-line px-2 py-0.5 text-[11px] hover:border-brand hover:text-brand-700 disabled:opacity-40">
+                    {renderBidiPill(x)}
                   </button>
                 ))}
               </div>

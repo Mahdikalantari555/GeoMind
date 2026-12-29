@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { dict } from "@/lib/i18n";
 
 type StreamEvent = {
   event: string;
@@ -171,5 +172,23 @@ describe("AgentRail live chat (F-095)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Send message/ }));
     expect(mocks.streamAgentChat).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith("gatewayOfflineHint", "bad");
+  });
+
+  it("isolates Latin tokens in RTL suggestion pills without BiDi control characters", async () => {
+    const prompt = dict.fa.suggestEt;
+    setStore({
+      lang: "fa",
+      dir: "rtl",
+      t: (k: keyof typeof dict.fa) => dict.fa[k],
+    });
+    render(<AgentRail />);
+    const pill = screen.getByRole("button", { name: /METRIC/ });
+    expect(pill.getAttribute("dir")).toBe("rtl");
+    const bdi = pill.querySelector("bdi");
+    expect(bdi?.getAttribute("dir")).toBe("ltr");
+    expect(bdi?.textContent).toBe("METRIC");
+    expect(prompt).not.toMatch(/[\u2066-\u2069\u202a-\u202e\u200e\u200f]/);
+    fireEvent.click(pill);
+    await waitFor(() => expect(mocks.streamAgentChat).toHaveBeenCalledWith(prompt, expect.any(Function), undefined, expect.any(AbortSignal)));
   });
 });

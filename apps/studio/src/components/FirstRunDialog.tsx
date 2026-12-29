@@ -106,14 +106,14 @@ export function FirstRunDialog() {
               </Field>
               <Field label={s.t("wsPathOptional")}>
                 <input value={createPath} onChange={(e) => setCreatePath(e.target.value)} placeholder={s.t("wsPathHint")}
-                  className={cn(inputCls, "font-mono")} dir="ltr" />
+                  className={cn(inputCls, "font-mono")} dir={createPath ? "ltr" : s.dir} />
               </Field>
             </>
           ) : (
             <>
               <Field label={s.t("openWsPath")}>
                 <input value={openPath} onChange={(e) => setOpenPath(e.target.value)} placeholder={s.t("wsOpenHint")}
-                  className={cn(inputCls, "font-mono")} dir="ltr" onKeyDown={(e) => e.key === "Enter" && openPath.trim() && void submit()} />
+                  className={cn(inputCls, "font-mono")} dir={openPath ? "ltr" : s.dir} onKeyDown={(e) => e.key === "Enter" && openPath.trim() && void submit()} />
               </Field>
               {suggestions.length > 0 && (
                 <div className="space-y-1">
