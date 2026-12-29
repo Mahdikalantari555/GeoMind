@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
+import anyio
 from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from geomemory import GeoMemory, GeoMemoryError
 
 from ..auth import ADMIN_DEPS
 from ..errors import GeoFrontError
+from ..jobs import get_job_manager
 from ..state import get_state
 
 router = APIRouter(prefix="/index", tags=["index"])
@@ -65,41 +68,91 @@ async def get_index_manifest(space_id: str | None = None) -> dict[str, object]:
     }
 
 
-@router.post("/build", dependencies=ADMIN_DEPS)
+async def _enqueue_index_job(
+    *,
+    ws: GeoMemory,
+    job_type: str,
+    stage: str,
+    done_status: str,
+    failure_code: str,
+    operation: Callable[[str], object],
+    space_id: str | None,
+) -> dict[str, object]:
+    """Run index model prep outside write_lock, then build/rebuild behind write_lock."""
+    state = get_state()
+    target_space: str = space_id or str(getattr(ws, "active_space_id", "text.nomic.v1"))
+    manager = get_job_manager()
+
+    async def _run(job_id: str) -> dict[str, object]:
+        # Run model check / HF auto-download outside write_lock so SQLite writes
+        # are never blocked across network downloads.
+        manager.update_progress(
+            job_id,
+            stage="preparing_model",
+            percent=10,
+            detail=target_space,
+        )
+        await anyio.to_thread.run_sync(_auto_download_fallback, ws)
+        async with state.write_lock:
+            if state.workspace is not ws:
+                raise GeoFrontError(
+                    code="workspace_changed",
+                    message="Workspace was closed or changed before indexing started.",
+                    status_code=409,
+                )
+            manager.update_progress(
+                job_id,
+                stage=stage,
+                percent=50,
+                detail=target_space,
+            )
+            try:
+                await anyio.to_thread.run_sync(operation, target_space)
+            except (ImportError, ModuleNotFoundError) as exc:
+                raise GeoFrontError(
+                    code="vector_backend_unavailable",
+                    message=f"Vector index backend unavailable: {exc}",
+                    status_code=503,
+                ) from exc
+            except GeoMemoryError as exc:
+                raise GeoFrontError(code=failure_code, message=str(exc)) from exc
+        return {"status": done_status, "space_id": target_space}
+
+    record = await manager.submit(job_type, _run)
+    log.info(
+        "index job enqueued: type=%s space_id=%s job=%s",
+        job_type,
+        target_space,
+        record.id,
+    )
+    return {"job_id": record.id, "status": record.status, "space_id": target_space}
+
+
+@router.post("/build", status_code=202, dependencies=ADMIN_DEPS)
 async def build_index(space_id: str | None = None) -> dict[str, object]:
-    """Build the retrieval index for a space from stored embeddings."""
+    """Enqueue a background build of the retrieval index for a space -> 202."""
     ws: GeoMemory = get_state().require_workspace()
-    target_space = space_id or getattr(ws, "active_space_id", "text.nomic.v1")
-    await run_in_threadpool(_auto_download_fallback, ws)
-    async with get_state().write_lock:
-        try:
-            await run_in_threadpool(ws.build_index, target_space)
-        except (ImportError, ModuleNotFoundError) as exc:
-            raise GeoFrontError(
-                code="vector_backend_unavailable",
-                message=f"Vector index backend unavailable: {exc}",
-                status_code=503,
-            ) from exc
-        except GeoMemoryError as exc:
-            raise GeoFrontError(code="index_build_failed", message=str(exc)) from exc
-    return {"status": "built", "space_id": target_space}
+    return await _enqueue_index_job(
+        ws=ws,
+        job_type="index_build",
+        stage="building",
+        done_status="built",
+        failure_code="index_build_failed",
+        operation=ws.build_index,
+        space_id=space_id,
+    )
 
 
-@router.post("/rebuild", dependencies=ADMIN_DEPS)
+@router.post("/rebuild", status_code=202, dependencies=ADMIN_DEPS)
 async def rebuild_index(space_id: str | None = None) -> dict[str, object]:
-    """Rebuild the index for a space from the SQLite source of truth."""
-    ws = get_state().require_workspace()
-    target_space = space_id or getattr(ws, "active_space_id", "text.nomic.v1")
-    await run_in_threadpool(_auto_download_fallback, ws)
-    async with get_state().write_lock:
-        try:
-            await run_in_threadpool(ws.rebuild_index, target_space)
-        except (ImportError, ModuleNotFoundError) as exc:
-            raise GeoFrontError(
-                code="vector_backend_unavailable",
-                message=f"Vector index backend unavailable: {exc}",
-                status_code=503,
-            ) from exc
-        except GeoMemoryError as exc:
-            raise GeoFrontError(code="index_rebuild_failed", message=str(exc)) from exc
-    return {"status": "rebuilt", "space_id": target_space}
+    """Enqueue a background rebuild of the index from SQLite -> 202."""
+    ws: GeoMemory = get_state().require_workspace()
+    return await _enqueue_index_job(
+        ws=ws,
+        job_type="index_rebuild",
+        stage="rebuilding",
+        done_status="rebuilt",
+        failure_code="index_rebuild_failed",
+        operation=ws.rebuild_index,
+        space_id=space_id,
+    )

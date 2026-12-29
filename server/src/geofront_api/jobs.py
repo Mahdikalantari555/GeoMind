@@ -218,12 +218,14 @@ class JobManager:
                     },
                 )
             except Exception as exc:  # noqa: BLE001 — surfaced via stable code
+                from .errors import GeoFrontError
+
                 error_id = uuid.uuid4().hex[:12]
                 # Full detail stays server-side for diagnosis; the client sees
                 # only a stable code and a correlation id it can quote.
                 log.error("job %s failed error_id=%s: %s", record.id, error_id, exc)
                 record.status = "error"
-                record.error = "job_failed"
+                record.error = exc.code if isinstance(exc, GeoFrontError) else "job_failed"
                 record.error_id = error_id
                 record.error_detail = str(exc)
                 payload = {
