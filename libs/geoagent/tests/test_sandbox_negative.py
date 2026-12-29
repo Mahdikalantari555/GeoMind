@@ -228,6 +228,12 @@ def test_cli_runner_sanitizes_env_and_blocks_escapes(
                 outputs=CliToolOutputSettings(artifacts_glob="../outside/*.txt"),
                 allow_unsandboxed=True,
             ),
+            "bad_glob_abs": CliToolConfig(
+                description="bad absolute glob",
+                argv=[sys.executable, "-c", "print('x')"],
+                outputs=CliToolOutputSettings(artifacts_glob=str(outside / "*.txt")),
+                allow_unsandboxed=True,
+            ),
         },
     )
     reg = Registry()
@@ -246,7 +252,7 @@ def test_cli_runner_sanitizes_env_and_blocks_escapes(
     # Symlink artifact targeting outside cwd must not be hashed/exposed.
     assert res.artifacts == []
 
-    for bad_tool in ("bad_cwd_rel", "bad_cwd_sym", "bad_glob"):
+    for bad_tool in ("bad_cwd_rel", "bad_cwd_sym", "bad_glob", "bad_glob_abs"):
         bad_res = reg.call(bad_tool, {}, ctx)
         assert bad_res.status == "validation_error", f"{bad_tool}: {bad_res}"
 

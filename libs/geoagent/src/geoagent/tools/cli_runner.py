@@ -170,7 +170,11 @@ def _register_one(
 
         if cfg.outputs.artifacts_glob:
             pattern = cfg.outputs.artifacts_glob
-            if pattern.startswith("~") or ".." in Path(pattern).parts:
+            if (
+                pattern.startswith("~")
+                or Path(pattern).is_absolute()
+                or ".." in Path(pattern).parts
+            ):
                 return ToolResult(
                     status="validation_error",
                     error=f"artifacts_glob '{pattern}' escapes workspace root",
