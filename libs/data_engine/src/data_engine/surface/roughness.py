@@ -158,36 +158,42 @@ class RoughnessCalculator:
                     raise ValueError("NDVI required for NDVI-based roughness. "
                                    "Compute NDVI first or provide as argument.")
                 ndvi = cube.get("ndvi")
+            if ndvi is None:
+                raise ValueError("NDVI required for NDVI-based roughness.")
 
             import logging
             logger = logging.getLogger(__name__)
             logger.info(f"Calculating NDVI-based roughness: ndvi range min={np.nanmin(ndvi):.3f}, max={np.nanmax(ndvi):.3f}")
 
-            z0m = 0.005 + 0.5 * ndvi
+            z0m = xr.DataArray(
+                0.005 + 0.5 * ndvi.values,
+                coords=ndvi.coords,
+                dims=ndvi.dims,
+            )
 
             logger.info(f"Raw z0m range: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 
             # Keep z0m as an xr.DataArray so downstream .where() works, and preserve NaN
             negative_mask = z0m < 0
-            if bool(negative_mask.any()):
-                logger.warning(f"Found {int(negative_mask.sum())} negative z0m values, setting to minimum")
-                z0m = xr.where(negative_mask, self.z0m_min, z0m)
+            if np.any(negative_mask):
+                logger.warning(f"Found {int(np.sum(negative_mask))} negative z0m values, setting to minimum")
+                z0m = z0m.where(~negative_mask, self.z0m_min)
 
             logger.info(f"Final z0m range: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 
             # Check for zero values
             zero_mask = z0m == 0
-            if bool(zero_mask.any()):
-                logger.warning(f"Found {int(zero_mask.sum())} zero z0m values, replacing with minimum")
-                z0m = xr.where(zero_mask, self.z0m_min, z0m)
+            if np.any(zero_mask):
+                logger.warning(f"Found {int(np.sum(zero_mask))} zero z0m values, replacing with minimum")
+                z0m = z0m.where(~zero_mask, self.z0m_min)
 
             logger.info(f"Final z0m after zero handling: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 
             # Check for very small values
             small_mask = (z0m > 0) & (z0m < 0.001)
-            if bool(small_mask.any()):
-                logger.warning(f"Found {int(small_mask.sum())} very small z0m values, replacing with minimum")
-                z0m = xr.where(small_mask, self.z0m_min, z0m)
+            if np.any(small_mask):
+                logger.warning(f"Found {int(np.sum(small_mask))} very small z0m values, replacing with minimum")
+                z0m = z0m.where(~small_mask, self.z0m_min)
 
             logger.info(f"Final z0m after small value handling: min={np.nanmin(z0m):.3f}, max={np.nanmax(z0m):.3f}")
 

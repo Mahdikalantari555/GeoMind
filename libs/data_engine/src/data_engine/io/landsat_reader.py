@@ -79,7 +79,7 @@ class LandsatReader:
         # Keep scale_factors and add_offsets synchronized with band_mapping
         self._sync_scale_factors()
 
-    def _sync_scale_factors(self):
+    def _sync_scale_factors(self) -> None:
         """Synchronize scale factors and offsets with current band_mapping."""
         # Default scale factors for standard Landsat bands
         default_scales = {
@@ -376,12 +376,12 @@ class LandsatReader:
             scaled_data = data.astype(np.uint16)
         else:
             arr = data.astype(np.float32)
-            nodata_mask: xr.DataArray | None = None
+            nodata_mask: np.ndarray | None = None
             if nodata is not None:
                 if isinstance(nodata, (float, np.floating)) and np.isnan(nodata):
-                    nodata_mask = np.isnan(arr)
+                    nodata_mask = np.isnan(arr.values)
                 else:
-                    nodata_mask = arr == np.float32(nodata)
+                    nodata_mask = np.asarray(arr.values == np.float32(nodata), dtype=bool)
             if scale != 1.0 or offset != 0.0:
                 scaled_data = ((arr * scale) + offset).astype(np.float32)
                 logger.info(f"Applied DN→physical scaling to {band_name}")

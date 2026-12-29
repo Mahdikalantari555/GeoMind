@@ -199,16 +199,13 @@ class EmissivityCalculator:
         pv = ((ndvi - self.ndvi_min) / (self.ndvi_max - self.ndvi_min)) ** 2
         pv = pv.clip(0.001, 1.0)  # Avoid log(0)
 
-        # Compute emissivity using Pv relationship (preserve NaN instead of filling bare soil)
+        # Compute emissivity using Pv relationship. pv is already clipped to
+        # [0.001, 1.0] (preserving NaN), so log(pv) stays NaN for invalid pixels.
         with np.errstate(invalid='ignore'):
-            emissivity = xr.where(
-                np.isnan(pv),
-                np.nan,
-                xr.where(
-                    pv > 0,
-                    0.973 + 0.047 * np.log(pv),
-                    0.960  # Bare soil fallback
-                )
+            emissivity = xr.DataArray(
+                0.973 + 0.047 * np.log(pv.values),
+                coords=pv.coords,
+                dims=pv.dims,
             )
 
         # Apply nodata mask
